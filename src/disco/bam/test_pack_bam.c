@@ -30,6 +30,13 @@ make_transaction1( fd_txn_p_t * txnp,
   test_pack_upstream_make_transaction1( txnp, i, compute, loaded_data_sz, priority, writes, reads, priority_fees, pack_cost_estimate );
 }
 
+#define UPSTREAM_SKIP_CNT (50UL)
+
+static ulong
+bundle_skip_cnt( fd_pack_t const * pack ) {
+  return fd_pack_bam_enabled( pack ) ? FD_PACK_BUNDLE_SKIP_CNT : UPSTREAM_SKIP_CNT;
+}
+
 /* init_all with bundle metadata, optionally with initializer bundles
    ready. */
 static fd_pack_t *
@@ -1352,7 +1359,7 @@ test_bundle_ordinal_rebase( void ) {
     insert_ordinal_test_bundle( pack, 700UL, 5UL, 1, FD_PACK_IB_TYPE_NONE, mode==3 ? "X" : "" );
     insert_ordinal_test_bundle( pack, 800UL, 2UL, 0, FD_PACK_IB_TYPE_NONE, "" );
     if( mode==3 ) {
-      for( ulong i=0UL; i<50UL; i++ )
+      for( ulong i=0UL; i<FD_PACK_BUNDLE_SKIP_CNT; i++ )
         FD_TEST( !schedule_slot_ready_bam( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK, 0UL,
                    FD_PACK_SCHEDULE_BUNDLE | FD_PACK_SCHEDULE_BAM_ONLY, outcome.results ) );
     }
@@ -1568,7 +1575,7 @@ test_deferred_initializer_suppresses_meta( void ) {
     fd_pack_t * pack = init_all_with_meta( 64UL, 2UL, 8UL, sizeof(ulong), 0 );
     fill_write_cost_x( pack, 10000UL, 1000UL );
     insert_ordinal_test_bundle( pack, 600UL, 1UL, bam, bam ? FD_PACK_IB_TYPE_BAM : FD_PACK_IB_TYPE_NORMAL, "X" );
-    for( ulong i=0UL; i<50UL; i++ )
+    for( ulong i=0UL; i<bundle_skip_cnt( pack ); i++ )
       FD_TEST( !schedule_slot_ready_bam( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK, 0UL,
                  FD_PACK_SCHEDULE_BUNDLE | (bam ? FD_PACK_SCHEDULE_BAM_ONLY : 0), outcome.results ) );
     insert_ordinal_test_bundle( pack, 700UL, 1UL, bam, FD_PACK_IB_TYPE_NONE, "" );
@@ -1577,6 +1584,16 @@ test_deferred_initializer_suppresses_meta( void ) {
     fd_txn_e_t const * head = fd_pack_peek_bundle_candidate( pack, bam, &hint, &meta );
     FD_TEST( head && candidate_test_txn_id( head->txnp )==700UL ); /* the initializer is deferred */
     FD_TEST( !meta && !fd_pack_peek_bundle_meta( pack ) );
+
+    /* Replacing the deferred initializer resets the scan head to it. */
+    fd_txn_bam_t const fields = { .seq_id=800U, .scheduler_gen=1U };
+    ulong id = 800UL;
+    FD_TEST( insert_test_bundle( pack, id, 1UL, 0U, 5.0, "", "", bam ? &fields : NULL, 0,
+                                 bam ? FD_PACK_IB_TYPE_BAM : FD_PACK_IB_TYPE_NORMAL, &id, NULL )==1UL );
+    FD_TEST( fd_pack_avail_txn_cnt( pack )==2UL );
+    head = fd_pack_peek_bundle_candidate( pack, bam, &hint, NULL );
+    FD_TEST( head && candidate_test_txn_id( head->txnp )==800UL );
+    FD_TEST( !fd_pack_verify( pack, pack_verify_scratch ) );
     fd_pack_delete( fd_pack_leave( pack ) );
   }
 }
@@ -1621,7 +1638,7 @@ test_deferred_slot_rollover( void ) {
   fill_block_capacity( pack, 1 );
   insert_bam_candidate_test( pack, 700UL, 1UL, 1400000U, 1U, "X", "", 0 );
   insert_bam_candidate_test( pack, 701UL, 1UL, 2000U, 0U, "X", "", 0 );
-  for( ulong i=0UL; i<49UL; i++ )
+  for( ulong i=0UL; i<FD_PACK_BUNDLE_SKIP_CNT-1UL; i++ )
     FD_TEST( !schedule_slot_ready_bam( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK,
                                       0UL, flags, outcome.results ) );
   FD_TEST( candidate_test_txn_id( fd_pack_peek_bundle_candidate( pack, 1, &hint, NULL )->txnp )==700UL );
@@ -1661,9 +1678,8 @@ test_deferred_slot_rollover_without_bam( void ) {
   fd_pack_delete( fd_pack_leave( pack ) );
 }
 
-/* As upstream, the candidate walk skips deferred bundle members one at a
-   time and counts each once, in both modes.  In BAM mode a non-BAM bundle
-   after the deferred one is filtered as a whole and not counted. */
+/* Deferral counts each bundle member once when parked and advances
+   bundle_scan_head so later peeks reach eligible bundles in O(1). */
 static void
 test_deferred_bundle_skip_count( void ) {
   for( int bam=0; bam<2; bam++ ) {
@@ -1671,20 +1687,26 @@ test_deferred_bundle_skip_count( void ) {
     fill_write_cost_x( pack, 10000UL, 1000UL );
     int flags = FD_PACK_SCHEDULE_BUNDLE | (bam ? FD_PACK_SCHEDULE_BAM_ONLY : 0);
     insert_ordinal_test_bundle( pack, 600UL, 3UL, bam, FD_PACK_IB_TYPE_NONE, "X" );
-    for( ulong i=0UL; i<50UL; i++ )
+    FD_TEST( bundle_skip_cnt( pack )==(bam ? FD_PACK_BUNDLE_SKIP_CNT : UPSTREAM_SKIP_CNT) );
+    ulong before[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_CNT ], after[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_CNT ];
+    fd_pack_get_sched_metrics( pack, before );
+    ulong hint;
+    for( ulong i=0UL; i<bundle_skip_cnt( pack ); i++ ) {
+      fd_txn_e_t const * head = fd_pack_peek_bundle_candidate( pack, bam, &hint, NULL );
+      FD_TEST( head && candidate_test_txn_id( head->txnp )==600UL );
       FD_TEST( !schedule_slot_ready_bam( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK, 0UL, flags, outcome.results ) );
+    }
+    fd_pack_get_sched_metrics( pack, after );
+    FD_TEST( after[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_DEFERRED_IDX ]==before[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_DEFERRED_IDX ]+3UL );
     insert_ordinal_test_bundle( pack, 650UL, 2UL, 0, FD_PACK_IB_TYPE_NONE, "" );
     insert_ordinal_test_bundle( pack, 700UL, 1UL, 1, FD_PACK_IB_TYPE_NONE, "" );
-    ulong hint;
     fd_txn_e_t const * head = fd_pack_peek_bundle_candidate( pack, bam, &hint, NULL );
     FD_TEST( head && candidate_test_txn_id( head->txnp )==(bam ? 700UL : 650UL) );
-    FD_TEST( ((hint>>16) & USHORT_MAX)==3UL );
-    ulong before[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_CNT ], after[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_CNT ];
     fd_pack_get_sched_metrics( pack, before );
     FD_TEST( schedule_slot_ready_bam( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK, 0UL, flags, outcome.results )==(bam ? 1UL : 2UL) );
     FD_TEST( candidate_test_txn_id( outcome.results[0].txnp )==(bam ? 700UL : 650UL) );
     fd_pack_get_sched_metrics( pack, after );
-    FD_TEST( after[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_DEFERRED_IDX ]==before[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_DEFERRED_IDX ]+3UL );
+    FD_TEST( after[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_DEFERRED_IDX ]==before[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_DEFERRED_IDX ] );
     FD_TEST( !fd_pack_verify( pack, pack_verify_scratch ) );
     fd_pack_delete( fd_pack_leave( pack ) );
   }
@@ -2164,6 +2186,149 @@ test_bam_copy_of_nonce_txn_verifies( void ) {
   }
 }
 
+static void
+make_sys_alloc_txn( fd_txn_p_t *  txnp,
+                    ulong         i,
+                    uint          disc,
+                    ulong const * spaces,
+                    ulong         instr_cnt ) {
+  uchar *    p  = txnp->payload;
+  fd_txn_t * t  = TXN( txnp );
+  txnp->source_tpu = FD_TXN_M_TPU_SOURCE_UDP; txnp->source_ipv4 = 0U; txnp->flags = 0U;
+  *(p++) = 1;
+  fd_memcpy( p, &i, sizeof(ulong) );
+  fd_memcpy( p+sizeof(ulong), SIGNATURE_SUFFIX, FD_TXN_SIGNATURE_SZ-sizeof(ulong)-sizeof(uint) );
+  fd_memcpy( p+FD_TXN_SIGNATURE_SZ-sizeof(uint), &disc, sizeof(uint) );
+  p += FD_TXN_SIGNATURE_SZ;
+
+  *t = (fd_txn_t){ .transaction_version=FD_TXN_VLEGACY, .signature_cnt=1, .signature_off=1,
+                   .message_off=FD_TXN_SIGNATURE_SZ+1UL, .readonly_unsigned_cnt=1,
+                   .acct_addr_cnt=2, .acct_addr_off=FD_TXN_SIGNATURE_SZ+1UL, .instr_cnt=(ushort)instr_cnt };
+  *p = 'a'+0x80; fd_memcpy( p+1, &i, sizeof(ulong) ); memset( p+9, 'A', FD_TXN_ACCT_ADDR_SZ-9 ); p += FD_TXN_ACCT_ADDR_SZ;
+  memset( p, 0, FD_TXN_ACCT_ADDR_SZ ); p += FD_TXN_ACCT_ADDR_SZ; /* System program */
+
+  for( ulong k=0UL; k<instr_cnt; k++ ) {
+    t->instr[ k ] = (fd_txn_instr_t){ .program_id=1, .acct_cnt=1, .acct_off=(ushort)(p-txnp->payload) };
+    *(p++) = 0;
+    uchar * d0 = p;
+    t->instr[ k ].data_off = (ushort)(p-txnp->payload);
+    FD_STORE( uint, p, disc ); p += 4UL;
+    if( disc==3U || disc==9U ) {
+      memset( p, 0, 32UL ); p += 32UL;
+      FD_STORE( ulong, p, 4UL ); p += 8UL;
+      memcpy( p, "seed", 4UL ); p += 4UL;
+    }
+    if( disc==0U || disc==3U || disc==13U ) { FD_STORE( ulong, p, 0UL ); p += 8UL; }
+    FD_STORE( ulong, p, spaces[ k ] ); p += 8UL;
+    if( disc!=8U ) { memset( p, 0, 32UL ); p += 32UL; }
+    t->instr[ k ].data_sz = (ushort)(p-d0);
+  }
+  txnp->payload_sz = (ushort)(p-txnp->payload);
+}
+
+static void
+insert_sys_alloc_bam( fd_pack_t * pack, ulong id, ulong const * spaces, ulong instr_cnt,
+                      uint seq_id, fd_ed25519_sig_t * opt_sig ) {
+  fd_txn_e_t * slots[ 1 ];
+  fd_txn_e_t * const * b = fd_pack_insert_bundle_init( pack, slots, 1UL );
+  make_sys_alloc_txn( b[ 0 ]->txnp, id, 8U, spaces, instr_cnt );
+  b[ 0 ]->txnp->source_tpu = FD_TXN_M_TPU_SOURCE_BAM;
+  b[ 0 ]->bam = (fd_txn_bam_t){ .seq_id=seq_id, .scheduler_gen=1U };
+  if( opt_sig ) fd_memcpy( opt_sig, txnp_get_signatures( b[ 0 ]->txnp ), sizeof(fd_ed25519_sig_t) );
+  ulong deleted;
+  FD_TEST( fd_pack_insert_bundle_fini( pack, b, 1UL, ULONG_MAX, FD_PACK_IB_TYPE_NONE, NULL, &deleted )>=0 );
+}
+
+static void
+test_alloc_cost_model( void ) {
+  FD_LOG_NOTICE(( "TEST ALLOC COST MODEL" ));
+  ulong const TEN_MIB = 10UL*1024UL*1024UL;
+  uint const discs[ 5 ] = { 0U, 3U, 8U, 9U, 13U };
+  ulong const cases[ 4 ][ 2 ] = { { TEN_MIB, TEN_MIB }, { TEN_MIB+1UL, 0UL }, { 2UL*TEN_MIB, 0UL }, { ULONG_MAX, 0UL } };
+  fd_txn_p_t txnp[ 1 ];
+  ulong alloc = 0UL;
+
+  for( ulong d=0UL; d<5UL; d++ ) {
+    for( ulong c=0UL; c<4UL; c++ ) {
+      make_sys_alloc_txn( txnp, d*10UL+c, discs[ d ], &cases[ c ][ 0 ], 1UL );
+      FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==cases[ c ][ 1 ] );
+    }
+  }
+  ulong valid2[ 2 ] = { TEN_MIB, TEN_MIB }, valid3[ 3 ] = { TEN_MIB, TEN_MIB, 100UL }, mixed[ 2 ] = { TEN_MIB, TEN_MIB+1UL };
+  make_sys_alloc_txn( txnp, 100UL, 8U, valid2, 2UL );
+  FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==2UL*TEN_MIB );
+  make_sys_alloc_txn( txnp, 101UL, 8U, valid3, 3UL );
+  FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==2UL*TEN_MIB );
+  make_sys_alloc_txn( txnp, 102UL, 8U, mixed,  2UL );
+  FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==0UL );
+}
+
+/* Reproduces MEV-13419: failed >10 MiB allocs charge 0, and a 2,700-bundle
+   valid 2x10 MiB backlog defers in bounded retries without stalling
+   ordinary BAM transfers. */
+static void
+test_bam_alloc_stall_regression( void ) {
+  FD_LOG_NOTICE(( "TEST BAM ALLOC STALL REGRESSION" ));
+  ulong const TEN_MIB = 10UL*1024UL*1024UL;
+  ulong s_20m = 2UL*TEN_MIB, two_valid[ 2 ] = { TEN_MIB, TEN_MIB };
+  int flags = FD_PACK_SCHEDULE_BUNDLE | FD_PACK_SCHEDULE_BAM_ONLY;
+  fd_pack_t * pack = init_all_with_meta( 8192UL, 2UL, 8UL, 48UL, 1 );
+  uint seq = 1U;
+
+  for( ulong k=0UL; k<10UL; k++ ) {
+    insert_sys_alloc_bam( pack, 1000UL+k, &s_20m, 1UL, seq++, NULL );
+    FD_TEST( schedule_slot_ready_bam( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK, 0UL, flags, outcome.results )==1UL );
+    FD_TEST( outcome.results[ 0 ].txnp->pack_alloc==0U && fd_pack_microblock_complete( pack, 0UL )==1 );
+  }
+  for( ulong k=0UL; k<4UL; k++ ) {
+    insert_sys_alloc_bam( pack, 2000UL+k, two_valid, 2UL, seq++, NULL );
+    FD_TEST( schedule_slot_ready_bam( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK, 0UL, flags, outcome.results )==1UL );
+    FD_TEST( outcome.results[ 0 ].txnp->pack_alloc==2U*(uint)TEN_MIB && fd_pack_microblock_complete( pack, 0UL )==1 );
+  }
+
+  ulong const flood_cnt = 2700UL, transfer_cnt = 180UL, stride = flood_cnt / transfer_cnt;
+  ulong failed_attempts = 0UL;
+  fd_ed25519_sig_t delete_sig;
+  uint delete_seq = 0U;
+
+  for( ulong g=0UL; g<transfer_cnt; g++ ) {
+    for( ulong k=0UL; k<stride; k++ ) {
+      uint s = seq++;
+      int save = (g==0UL && k==0UL);
+      if( save ) delete_seq = s;
+      insert_sys_alloc_bam( pack, 10000UL+g*stride+k, two_valid, 2UL, s, save ? &delete_sig : NULL );
+    }
+    insert_bam_candidate_test( pack, 50000UL+g, 1UL, 2000U, 0U, "", "", 0 );
+    for(;;) {
+      ulong cnt = schedule_slot_ready_bam( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK, 0UL, flags, outcome.results );
+      if( cnt ) {
+        FD_TEST( cnt==1UL && candidate_test_txn_id( outcome.results[ 0 ].txnp )==50000UL+g );
+        FD_TEST( fd_pack_microblock_complete( pack, 0UL )==1 );
+        break;
+      }
+      FD_TEST( ++failed_attempts<=flood_cnt*FD_PACK_BUNDLE_SKIP_CNT );
+    }
+  }
+  ulong hint;
+  FD_TEST( failed_attempts==flood_cnt*FD_PACK_BUNDLE_SKIP_CNT && fd_pack_avail_txn_cnt( pack )==flood_cnt );
+  FD_TEST( !fd_pack_peek_bundle_candidate( pack, 1, &hint, NULL ) && !fd_pack_verify( pack, pack_verify_scratch ) );
+
+  /* Deleting a deferred bundle and an active scan-head bundle keeps
+     bundle_scan_head valid; end_block restores deferred bundles in FIFO. */
+  FD_TEST( fd_pack_delete_bam_bundle( pack, (fd_ed25519_sig_t const *)(void const *)&delete_sig, delete_seq, 1U )==1UL );
+  fd_ed25519_sig_t head_sig;
+  uint head_seq = seq++;
+  insert_sys_alloc_bam( pack, 60000UL, two_valid, 2UL, head_seq, &head_sig );
+  FD_TEST( fd_pack_delete_bam_bundle( pack, (fd_ed25519_sig_t const *)(void const *)&head_sig, head_seq, 1U )==1UL );
+  FD_TEST( !fd_pack_peek_bundle_candidate( pack, 1, &hint, NULL ) && !fd_pack_verify( pack, pack_verify_scratch ) );
+
+  fd_pack_end_block( pack );
+  fd_pack_set_initializer_bundles_ready( pack );
+  fd_txn_e_t const * restored = fd_pack_peek_bundle_candidate( pack, 1, &hint, NULL );
+  FD_TEST( restored && candidate_test_txn_id( restored->txnp )==10001UL && !fd_pack_verify( pack, pack_verify_scratch ) );
+  fd_pack_delete( fd_pack_leave( pack ) );
+}
+
 int
 main( int     argc,
       char ** argv ) {
@@ -2212,6 +2377,8 @@ main( int     argc,
   test_non_bam_nonce_matches_upstream();
   test_bam_nonce_exemptions();
   test_bam_copy_of_nonce_txn_verifies();
+  test_alloc_cost_model();
+  test_bam_alloc_stall_regression();
 
   fd_rng_delete( fd_rng_leave( rng ) );
 

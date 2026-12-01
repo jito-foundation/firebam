@@ -5,6 +5,24 @@
 
 FD_STATIC_ASSERT( offsetof(fd_txn_e_t,alt_accts)+sizeof(((fd_txn_e_t *)0)->alt_accts)==sizeof(fd_txn_e_t), fd_txn_e_alt_accts_last );
 FD_STATIC_ASSERT( offsetof(fd_pack_t, bundle_evicted_cnt)==FD_PACK_BUNDLE_EVICTED_CNT_OFF, bundle_evicted_cnt_off );
+FD_STATIC_ASSERT( FD_PACK_BUNDLE_SKIP_CNT>=1UL && FD_PACK_BUNDLE_SKIP_CNT<=FD_PACK_SKIP_CNT, bundle_skip_cnt );
+
+static inline ushort
+fd_pack_bundle_skip_cnt( fd_pack_t const * pack ) {
+  return (ushort)fd_ulong_if( pack->bam_enabled, FD_PACK_BUNDLE_SKIP_CNT, FD_PACK_SKIP_CNT );
+}
+
+/* Advances bundle_scan_head past any contiguous prefix of bundles
+   already deferred for the current slot. */
+static inline void
+fd_pack_advance_bundle_scan_head( fd_pack_t * pack ) {
+  treap_rev_iter_t it = pack->bundle_scan_head;
+  while( !treap_rev_iter_done( it ) &&
+         treap_rev_iter_ele_const( it, pack->pool )->skip==pack->compressed_slot_number ) {
+    it = treap_rev_iter_next( it, pack->pool );
+  }
+  pack->bundle_scan_head = it;
+}
 
 /* Called by fd_pack_insert_bundle_fini before validating the bundle.
    BAM slot and generation checks retire BAM work, not blockhash age.
@@ -74,18 +92,13 @@ fd_pack_bam_copy_out( fd_txn_e_t       * out,
 /* Returns the first whole bundle eligible for the selected mode. */
 static inline __attribute__((always_inline)) treap_rev_iter_t
 fd_pack_bundle_candidate( fd_pack_t const * pack,
-                          _Bool             bam_only,
-                          ulong *           skipped_txn_cnt ) {
+                          _Bool             bam_only ) {
   fd_pack_ord_txn_t * pool = pack->pool;
-  treap_rev_iter_t   iter = treap_rev_iter_init( pack->pending_bundles, pool );
+  treap_rev_iter_t   iter = pack->bundle_scan_head;
 
   while( !treap_rev_iter_done( iter ) ) {
     fd_pack_ord_txn_t * cur = treap_rev_iter_ele( iter, pool );
-    /* Deferral marks every member of a bundle alike, so, as upstream,
-       skip deferred transactions one at a time without touching their
-       txn or decoding their bundle. */
     if( FD_UNLIKELY( cur->skip==pack->compressed_slot_number ) ) {
-      (*skipped_txn_cnt)++;
       iter = treap_rev_iter_next( iter, pool );
       continue;
     }
@@ -99,7 +112,6 @@ fd_pack_bundle_candidate( fd_pack_t const * pack,
        iterator into the middle of a bundle. */
     ulong bundle_idx = RC_TO_REL_BUNDLE_IDX( cur->rewards, cur->compute_est );
     do {
-      if( FD_UNLIKELY( cur->skip==pack->compressed_slot_number ) ) (*skipped_txn_cnt)++;
       iter = treap_rev_iter_next( iter, pool );
       if( FD_UNLIKELY( treap_rev_iter_done( iter ) ) ) return iter;
       cur = treap_rev_iter_ele( iter, pool );
@@ -110,22 +122,13 @@ fd_pack_bundle_candidate( fd_pack_t const * pack,
 }
 
 /* Returns the hinted or first eligible bundle for
-   fd_pack_try_schedule_bundle and counts the deferred transactions
-   skipped to reach it. */
+   fd_pack_try_schedule_bundle. */
 static inline __attribute__((always_inline)) treap_rev_iter_t
 fd_pack_bam_first_bundle( fd_pack_t * pack,
                           int         schedule_flags,
                           ulong       bundle_hint ) {
-  ulong skipped_txn_cnt = 0UL;
-  treap_rev_iter_t iter;
-  if( FD_UNLIKELY( bundle_hint!=ULONG_MAX ) ) {
-    skipped_txn_cnt = (bundle_hint>>16) & USHORT_MAX;
-    iter = (treap_rev_iter_t)(bundle_hint & USHORT_MAX);
-  } else {
-    iter = fd_pack_bundle_candidate( pack, !!(schedule_flags & FD_PACK_SCHEDULE_BAM_ONLY), &skipped_txn_cnt );
-  }
-  pack->sched_results[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_DEFERRED_IDX ] += skipped_txn_cnt;
-  return iter;
+  if( FD_UNLIKELY( bundle_hint!=ULONG_MAX ) ) return (treap_rev_iter_t)(bundle_hint & USHORT_MAX);
+  return fd_pack_bundle_candidate( pack, !!(schedule_flags & FD_PACK_SCHEDULE_BAM_ONLY) );
 }
 
 /* Returns whether the bundle led by txn0 is BAM work, or -1 if
@@ -177,14 +180,13 @@ fd_pack_peek_bundle_candidate( fd_pack_t const * pack,
                                void const **     opt_bundle_meta ) {
   *bundle_hint = ULONG_MAX;
   if( opt_bundle_meta ) *opt_bundle_meta = fd_pack_peek_bundle_meta( pack );
-  ulong skipped = 0UL;
-  treap_rev_iter_t _cur = fd_pack_bundle_candidate( pack, bam_only, &skipped );
+  treap_rev_iter_t _cur = fd_pack_bundle_candidate( pack, bam_only );
   if( FD_UNLIKELY( treap_rev_iter_done( _cur ) ) ) return NULL; /* empty */
 
   fd_pack_ord_txn_t * cur = treap_rev_iter_ele( _cur, pack->pool );
-  /* Pool indices and the number of skipped pool elements each fit in a
-     ushort.  Bit 32 binds the hint to the mode; upper bits bind its lifetime. */
-  *bundle_hint = (ulong)_cur | (skipped<<16) | ((ulong)bam_only<<32) | pack->bundle_hint_generation;
+  /* Pool indices fit in a ushort.  Bit 32 binds the hint to the mode;
+     upper bits bind its lifetime. */
+  *bundle_hint = (ulong)_cur | ((ulong)bam_only<<32) | pack->bundle_hint_generation;
   return cur->txn_e;
 }
 
