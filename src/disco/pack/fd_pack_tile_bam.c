@@ -230,6 +230,12 @@ pack_tile_bam_target_expired( fd_pack_ctx_t const * ctx,
 /* Every member signature of tracked work is indexed, under pool
    element work_idx*FD_PACK_MAX_TXN_PER_BUNDLE+txn_idx. */
 
+static inline ulong
+pack_tile_bam_sig_key( fd_pack_ctx_t const * ctx,
+                       void const *          sig ) {
+  return fd_hash( pack_bam_sig_map_seed( ctx->bam_sig_map ), sig, sizeof(fd_ed25519_sig_t) );
+}
+
 static inline void
 pack_tile_bam_index_insert_work( fd_pack_ctx_t * ctx,
                                  ulong           work_idx ) {
@@ -237,7 +243,7 @@ pack_tile_bam_index_insert_work( fd_pack_ctx_t * ctx,
   for( ulong txn_idx=0UL; txn_idx<work->txn_cnt; txn_idx++ ) {
     ulong ele_idx = work_idx*FD_PACK_MAX_TXN_PER_BUNDLE + txn_idx;
     pack_bam_sig_ele_t * ele = &ctx->bam_sig_pool[ ele_idx ];
-    ele->key      = fd_ulong_load_8( work->sig[ txn_idx ] );
+    ele->key      = pack_tile_bam_sig_key( ctx, work->sig[ txn_idx ] );
     ele->work_idx = (uint)work_idx;
     ele->txn_idx  = (uchar)txn_idx;
     pack_bam_sig_map_idx_insert( ctx->bam_sig_map, ele_idx, ctx->bam_sig_pool );
@@ -261,9 +267,19 @@ pack_tile_bam_work_move( fd_pack_ctx_t * ctx,
                          ulong           src ) {
   FD_TEST( dst<=src );
   if( FD_UNLIKELY( dst==src ) ) return;
-  pack_tile_bam_index_remove_work( ctx, src );
-  ctx->bam_work[ dst ] = ctx->bam_work[ src ];
-  pack_tile_bam_index_insert_work( ctx, dst );
+  pack_bam_work_t const * work = &ctx->bam_work[ src ];
+  ctx->bam_work[ dst ] = *work;
+  for( ulong txn_idx=0UL; txn_idx<work->txn_cnt; txn_idx++ ) {
+    ulong src_ele_idx = src*FD_PACK_MAX_TXN_PER_BUNDLE + txn_idx;
+    ulong dst_ele_idx = dst*FD_PACK_MAX_TXN_PER_BUNDLE + txn_idx;
+    ulong key         = ctx->bam_sig_pool[ src_ele_idx ].key;
+    pack_bam_sig_map_idx_remove_fast( ctx->bam_sig_map, src_ele_idx, ctx->bam_sig_pool );
+    pack_bam_sig_ele_t * dst_ele = &ctx->bam_sig_pool[ dst_ele_idx ];
+    dst_ele->key      = key;
+    dst_ele->work_idx = (uint)dst;
+    dst_ele->txn_idx  = (uchar)txn_idx;
+    pack_bam_sig_map_idx_insert( ctx->bam_sig_map, dst_ele_idx, ctx->bam_sig_pool );
+  }
 }
 
 static inline void
@@ -278,12 +294,12 @@ pack_tile_bam_work_swap_remove( fd_pack_ctx_t * ctx,
 /* Find a signature among the tracked work.  A NULL matched_idx
    restricts the lookup to leading signatures; otherwise it receives the
    matched member index.  Return bam_work_cnt on miss.  Check full
-   signatures among prefix matches to resolve collisions. */
+   signatures among hash matches to resolve collisions. */
 static inline ulong
 pack_tile_bam_work_find( fd_pack_ctx_t const * ctx,
                           void const *          sig,
                           uchar *               matched_idx ) {
-  ulong key = fd_ulong_load_8( sig );
+  ulong key = pack_tile_bam_sig_key( ctx, sig );
   for( ulong ele_idx = pack_bam_sig_map_idx_query_const( ctx->bam_sig_map, &key, PACK_BAM_SIG_MAP_NULL, ctx->bam_sig_pool );
        ele_idx!=PACK_BAM_SIG_MAP_NULL;
        ele_idx = pack_bam_sig_map_idx_next_const( ele_idx, PACK_BAM_SIG_MAP_NULL, ctx->bam_sig_pool ) ) {
