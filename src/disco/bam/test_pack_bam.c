@@ -1712,6 +1712,35 @@ test_deferred_bundle_skip_count( void ) {
   }
 }
 
+/* As upstream, deferring a pre-rotation bundle is not counted as
+   WRITE_COST_DEFERRED in either mode. */
+static void
+test_deferred_pre_rotation_not_counted( void ) {
+  for( int bam=0; bam<2; bam++ ) {
+    fd_pack_t * pack = init_all_with_meta( 64UL, 2UL, 8UL, sizeof(ulong), 1 );
+    fill_write_cost_x( pack, 10000UL, 1000UL );
+    fd_pack_set_rotation_end_ns( pack, 5L );
+    if( bam ) fd_pack_bam_enable( pack );
+    fd_txn_e_t * slots[ 1 ];
+    fd_txn_e_t * const * b = fd_pack_insert_bundle_init( pack, slots, 1UL );
+    make_transaction1( b[ 0 ]->txnp, 777UL, 1400000U, 32U, 5.0, "X", "", NULL, NULL );
+    b[ 0 ]->txnp->source_tpu = FD_TXN_M_TPU_SOURCE_BUNDLE;
+    b[ 0 ]->txnp->scheduler_arrival_time_nanos = 10L;
+    ulong id = 777UL, deleted;
+    FD_TEST( fd_pack_insert_bundle_fini( pack, b, 1UL, 1000UL, FD_PACK_IB_TYPE_NONE, &id, &deleted )>=0 );
+    ulong before[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_CNT ], after[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_CNT ];
+    fd_pack_get_sched_metrics( pack, before );
+    ulong attempt_cnt = 2UL*bundle_skip_cnt( pack )+1UL; /* Two full retry countdowns */
+    for( ulong i=0UL; i<attempt_cnt; i++ )
+      FD_TEST( !fd_pack_schedule_next_microblock( pack, FD_PACK_TEST_MAX_COST_PER_BLOCK, 0UL, FD_PACK_SCHEDULE_BUNDLE, outcome.results ) );
+    fd_pack_get_sched_metrics( pack, after );
+    FD_TEST( after[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_IDX ]==before[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_IDX ]+attempt_cnt );
+    FD_TEST( after[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_DEFERRED_IDX ]==before[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_DEFERRED_IDX ] );
+    FD_TEST( !fd_pack_verify( pack, pack_verify_scratch ) );
+    fd_pack_delete( fd_pack_leave( pack ) );
+  }
+}
+
 /* Neither readiness from another mode nor readiness from a stale or
    out-of-pool index permits dispatch.  Pool reservations alone leave the
    view valid. */
@@ -2366,6 +2395,7 @@ main( int     argc,
   test_deferred_slot_rollover();
   test_deferred_slot_rollover_without_bam();
   test_deferred_bundle_skip_count();
+  test_deferred_pre_rotation_not_counted();
   test_bam_candidate_hint_lifetime();
 
   /* Generic bundle/initializer-pack regressions */

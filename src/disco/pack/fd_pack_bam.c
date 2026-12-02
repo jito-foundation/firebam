@@ -12,16 +12,48 @@ fd_pack_bundle_skip_cnt( fd_pack_t const * pack ) {
   return (ushort)fd_ulong_if( pack->bam_enabled, FD_PACK_BUNDLE_SKIP_CNT, FD_PACK_SKIP_CNT );
 }
 
-/* Advances bundle_scan_head past any contiguous prefix of bundles
-   already deferred for the current slot. */
-static inline void
-fd_pack_advance_bundle_scan_head( fd_pack_t * pack ) {
-  treap_rev_iter_t it = pack->bundle_scan_head;
+/* bundle_scan_head is the first element of pending_bundles not deferred
+   for the current slot, so candidate scans skip the deferred prefix.
+   Bundle members share skip, so it is a bundle's first member or done.
+   Returns the first element at or after it that is not deferred. */
+static inline treap_rev_iter_t
+fd_pack_bundle_skip_deferred( fd_pack_t const * pack,
+                              treap_rev_iter_t  it ) {
   while( !treap_rev_iter_done( it ) &&
          treap_rev_iter_ele_const( it, pack->pool )->skip==pack->compressed_slot_number ) {
     it = treap_rev_iter_next( it, pack->pool );
   }
-  pack->bundle_scan_head = it;
+  return it;
+}
+
+/* Moves bundle_scan_head from the bundle at from to the first element
+   at or after to that is not deferred.  Called after that bundle's
+   countdown (to==from) and after it leaves pending_bundles (to is the
+   element that followed it; only from's index is compared). */
+static inline void
+fd_pack_bundle_scan_head_move( fd_pack_t *      pack,
+                               treap_rev_iter_t from,
+                               treap_rev_iter_t to ) {
+  if( FD_LIKELY( pack->bundle_scan_head==from ) ) pack->bundle_scan_head = fd_pack_bundle_skip_deferred( pack, to );
+}
+
+/* Called before any treap loses ord. */
+static inline void
+fd_pack_bundle_scan_head_remove( fd_pack_t *               pack,
+                                 fd_pack_ord_txn_t const * ord ) {
+  treap_rev_iter_t idx = (treap_rev_iter_t)(ord - pack->pool);
+  if( FD_UNLIKELY( pack->bundle_scan_head==idx ) ) pack->bundle_scan_head = fd_pack_bundle_skip_deferred( pack, treap_rev_iter_next( idx, pack->pool ) );
+}
+
+/* Called after the bundle led by txn0 joins pending_bundles. */
+static inline void
+fd_pack_bundle_scan_head_insert( fd_pack_t *         pack,
+                                 fd_pack_ord_txn_t * txn0 ) {
+  if( FD_UNLIKELY( treap_rev_iter_done( pack->bundle_scan_head ) ) ) {
+    pack->bundle_scan_head = (treap_rev_iter_t)(txn0 - pack->pool);
+  } else if( FD_UNLIKELY( !COMPARE_WORSE( txn0, treap_rev_iter_ele( pack->bundle_scan_head, pack->pool ) ) ) ) {
+    pack->bundle_scan_head = fd_pack_bundle_skip_deferred( pack, treap_rev_iter_init( pack->pending_bundles, pack->pool ) );
+  }
 }
 
 /* Called by fd_pack_insert_bundle_fini before validating the bundle.
