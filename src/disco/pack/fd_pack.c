@@ -809,6 +809,7 @@ struct fd_pack_private {
   ulong bundle_hint_generation; /* Upper 31 bundle hint bits */
   ulong reject_txn_idx; /* See fd_pack_insert_bundle_reject_txn_idx */
   _Bool bam_enabled; /* See fd_pack_bam_enable */
+  treap_rev_iter_t bundle_scan_head; /* See fd_pack_bundle_skip_deferred */
 };
 
 typedef struct fd_pack_private fd_pack_t;
@@ -965,6 +966,7 @@ fd_pack_new( void                   * mem,
   treap_new( (void*)pack->pending,         pack_depth+extra_depth );
   treap_new( (void*)pack->pending_bundles, pack_depth+extra_depth );
   treap_new( (void*)pack->next_auction,    pack_depth+extra_depth );
+  pack->bundle_scan_head = treap_rev_iter_init( pack->pending_bundles, pack->pool );
   for( ulong i=0UL; i<FD_PACK_PRE_ROTATION_BUNDLE_CAPACITY; i++ ) {
     treap_new( (void*)pack->pre_rotation_bundles[ i ].treap, pack_depth+extra_depth );
   }
@@ -2103,6 +2105,7 @@ insert_bundle_impl( fd_pack_t           * pack,
     expq_insert( pack->expiration_q, temp );
   }
 
+  fd_pack_bundle_scan_head_insert( pack, bundle[ 0 ] );
 }
 
 /* insert_pre_rotation_bundle_impl is like insert_bundle_impl, but puts
@@ -2885,9 +2888,11 @@ fd_pack_try_schedule_bundle( fd_pack_t  * pack,
 
         /* See fd_pack_schedule_impl for this line */
         cur->skip = (ushort)(1+fd_ushort_min( (ushort)(pack->compressed_slot_number-1),
-              (ushort)(fd_ushort_min( cur->skip, FD_PACK_SKIP_CNT )-2) ) );
+              (ushort)(fd_ushort_min( cur->skip, fd_pack_bundle_skip_cnt( pack ) )-2) ) );
         if( FD_UNLIKELY( is_bam && _cur==_txn0 && cur->skip==pack->compressed_slot_number ) ) FD_MCNT_INC( PACK, BAM_CAPACITY_DEFERRED, 1UL );
+        if( FD_UNLIKELY( (cur->skip==pack->compressed_slot_number) & !is_pre_rotation ) ) pack->sched_results[ FD_METRICS_ENUM_PACK_TXN_SCHEDULE_RESULT_V_WRITE_COST_DEFERRED_IDX ]++;
       }
+      fd_pack_bundle_scan_head_move( pack, _txn0, _txn0 );
     }
     return retval;
   }
@@ -2948,6 +2953,7 @@ fd_pack_try_schedule_bundle( fd_pack_t  * pack,
     trp_pool_idx_release( pack->pool, _cur );
     pack->pending_txn_cnt--;
   }
+  fd_pack_bundle_scan_head_move( pack, _txn0, _end );
 
 
   for( ulong i=0UL; i<bundle_temp_inserted_cnt; i++ ) {
@@ -3255,6 +3261,7 @@ fd_pack_end_block( fd_pack_t * pack ) {
      max unless it overflows. */
   if( FD_UNLIKELY( pack->bam_enabled && pack->compressed_slot_number==USHORT_MAX ) ) fd_pack_retire_skip_markers( pack );
   pack->compressed_slot_number = fd_ushort_max( (ushort)(pack->compressed_slot_number+1), (ushort)(FD_PACK_SKIP_CNT+1) );
+  pack->bundle_scan_head       = treap_rev_iter_init( pack->pending_bundles, pack->pool );
 
   FD_PACK_BITSET_CLEAR( pack->bitset_rw_in_use );
   FD_PACK_BITSET_CLEAR( pack->bitset_w_in_use  );
@@ -3310,6 +3317,7 @@ fd_pack_clear_all( fd_pack_t * pack ) {
   release_tree( pack->pending,         pack->signature_map, pack->noncemap, pack->pool );
   release_tree( pack->pending_bundles, pack->signature_map, pack->noncemap, pack->pool );
   release_tree( pack->next_auction,    pack->signature_map, pack->noncemap, pack->pool );
+  pack->bundle_scan_head = treap_rev_iter_init( pack->pending_bundles, pack->pool );
   for( ulong i=0UL; i<FD_PACK_PRE_ROTATION_BUNDLE_CAPACITY; i++ ) {
     release_tree( pack->pre_rotation_bundles[ i ].treap, pack->signature_map, pack->noncemap, pack->pool );
   }
@@ -3483,6 +3491,7 @@ delete_transaction( fd_pack_t         * pack,
     noncemap_ele_remove_fast( pack->noncemap, containing, pack->pool );
   }
   expq_remove( pack->expiration_q, containing->expq_idx );
+  fd_pack_bundle_scan_head_remove( pack, containing );
   if( FD_UNLIKELY( pre_rotation_bundle ) ) pre_rotation_bundle_remove( pack, pre_rotation_bundle, (ulong)(containing-pack->pool) );
   else                                     treap_ele_remove( root, containing, pack->pool );
   containing->root = FD_ORD_TXN_ROOT_FREE;
@@ -3702,6 +3711,8 @@ fd_pack_verify( fd_pack_t * pack,
 
   bitset_map_leave( bitset_copy );
   VERIFY_TEST( txn_cnt==pack->pending_txn_cnt, "txn_cnt" );
+
+  VERIFY_TEST( pack->bundle_scan_head==fd_pack_bundle_skip_deferred( pack, treap_rev_iter_init( pack->pending_bundles, pool ) ), "bundle_scan_head" );
 
   VERIFY_TEST( total_references==0UL, "extra references in bitset mapping" );
   ulong sig2txn_key_cnt = 0UL;
