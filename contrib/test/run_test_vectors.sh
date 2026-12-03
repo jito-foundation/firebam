@@ -1,4 +1,5 @@
 #!/bin/bash
+# The coverage workflow runs this script for both the base commit and the PR commit.
 
 # FIXME This whole file should just really be a firedancer-dev
 #       invocation with parallelism natively implemented in C.
