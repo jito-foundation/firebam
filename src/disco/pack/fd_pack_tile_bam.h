@@ -10,6 +10,7 @@
 #include "../bam/fd_bam_microblock.h"
 #include "../topo/fd_topo.h"
 #include "../../ballet/base58/fd_base58.h"
+#include "../../util/fd_hash32.h"
 
 #define FD_PACK_BAM_RECENT_SLOT_CNT 32UL
 
@@ -39,7 +40,7 @@ typedef struct {
    work_idx*FD_PACK_MAX_TXN_PER_BUNDLE+txn_idx. */
 
 typedef struct {
-  ulong key;      /* fd_hash( seed, bam_work[ work_idx ].sig[ txn_idx ], 64 ) */
+  ulong key;      /* seeded 64-byte hash of bam_work[ work_idx ].sig[ txn_idx ] */
   uint  next;
   uint  prev;
   uint  work_idx;

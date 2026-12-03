@@ -230,10 +230,25 @@ pack_tile_bam_target_expired( fd_pack_ctx_t const * ctx,
 /* Every member signature of tracked work is indexed, under pool
    element work_idx*FD_PACK_MAX_TXN_PER_BUNDLE+txn_idx. */
 
+/* Unrolled xxHash3 over 64-byte signatures, matching fd_pack.c. */
 static inline ulong
 pack_tile_bam_sig_key( fd_pack_ctx_t const * ctx,
                        void const *          sig ) {
-  return fd_hash( pack_bam_sig_map_seed( ctx->bam_sig_map ), sig, sizeof(fd_ed25519_sig_t) );
+  ulong seed = pack_bam_sig_map_seed( ctx->bam_sig_map );
+#if FD_HAS_INT128
+  uchar const * s = (uchar const *)sig;
+  ulong acc = 64UL * 0x9E3779B185EBCA87ULL;
+  acc += fd_xxh3_mix16b( FD_LOAD( ulong, s+ 0 ), FD_LOAD( ulong, s+ 8 ), 0xbe4ba423396cfeb8UL, 0x1cad21f72c81017cUL, seed );
+  acc += fd_xxh3_mix16b( FD_LOAD( ulong, s+16 ), FD_LOAD( ulong, s+24 ), 0x78e5c0cc4ee679cbUL, 0x2172ffcc7dd05a82UL, seed );
+  acc += fd_xxh3_mix16b( FD_LOAD( ulong, s+32 ), FD_LOAD( ulong, s+40 ), 0xcb00c391bb52283cUL, 0xa32e531b8b65d088UL, seed );
+  acc += fd_xxh3_mix16b( FD_LOAD( ulong, s+48 ), FD_LOAD( ulong, s+56 ), 0x4ef90da297486471UL, 0xd8acdea946ef1938UL, seed );
+  acc ^= acc >> 37;
+  acc *= 0x165667919E3779F9ULL;
+  acc ^= acc >> 32;
+  return acc;
+#else
+  return fd_hash( seed, sig, sizeof(fd_ed25519_sig_t) );
+#endif
 }
 
 static inline void

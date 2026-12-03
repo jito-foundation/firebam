@@ -908,12 +908,19 @@ test_pack_tile_bam_signature_prefix_spread( void ) {
   FD_STORE( ulong, sig+56UL, 1UL );
   FD_TEST( pack_tile_bam_work_find( ctx, sig, NULL )==1UL );
 
+  /* Every byte of the 64-byte signature contributes to the key. */
+  ulong base_key = pack_tile_bam_sig_key( ctx, sig );
+  for( ulong off=0UL; off<sizeof(sig); off++ ) {
+    sig[ off ] ^= 1U;
+    FD_TEST( pack_tile_bam_sig_key( ctx, sig )!=base_key );
+    sig[ off ] ^= 1U;
+  }
+
   /* Changing the startup seed changes the mapped keys for the same prefix. */
-  ulong key_seed0 = pack_tile_bam_sig_key( ctx, sig );
   pack_bam_sig_map_delete( pack_bam_sig_map_leave( ctx->bam_sig_map ) );
   ctx->bam_sig_map = pack_bam_sig_map_join( pack_bam_sig_map_new( map_mem, chain_cnt, 0xfedcba9876543210UL ) );
   FD_TEST( ctx->bam_sig_map );
-  FD_TEST( pack_tile_bam_sig_key( ctx, sig )!=key_seed0 );
+  FD_TEST( pack_tile_bam_sig_key( ctx, sig )!=base_key );
 
   free( map_mem );
   free( sig_pool );
