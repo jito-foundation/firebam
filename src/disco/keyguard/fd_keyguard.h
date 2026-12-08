@@ -35,7 +35,8 @@ FD_STATIC_ASSERT( FD_KEYGUARD_AUTH_VOTERS_MAX<=16UL, auth_voters_max_fits_sign_r
 #define FD_KEYGUARD_ROLE_RSERVE       (8)  /* Repair server tile */
 #define FD_KEYGUARD_ROLE_VOTOR        (9)  /* Alpenglow votor tile (QUIC TLS, vote history file) */
 #define FD_KEYGUARD_ROLE_FAILOV       (10) /* Failover admission proof and TLS */
-#define FD_KEYGUARD_ROLE_CNT          (11) /* number of known roles */
+#define FD_KEYGUARD_ROLE_BAM          (11) /* BAM auth */
+#define FD_KEYGUARD_ROLE_CNT          (12) /* number of known roles */
 
 /* The failover identity signs admission proofs, TLS, and the
    admission payload. */
@@ -60,6 +61,7 @@ FD_STATIC_ASSERT( FD_KEYGUARD_AUTH_VOTERS_MAX<=16UL, auth_voters_max_fits_sign_r
 #define FD_KEYGUARD_PAYLOAD_LG_BLS_PUBKEY   (12)  /* Alpenglow BLS public key query */
 #define FD_KEYGUARD_PAYLOAD_LG_VOTE_HISTORY (14)  /* Alpenglow vote history file */
 #define FD_KEYGUARD_PAYLOAD_LG_FAILOV       (15)  /* Failover admission proof */
+#define FD_KEYGUARD_PAYLOAD_LG_BAM_AUTH     (16)  /* BAM auth label+challenge */
 
 #define FD_KEYGUARD_PAYLOAD_TXN          (1UL<<FD_KEYGUARD_PAYLOAD_LG_TXN         )
 #define FD_KEYGUARD_PAYLOAD_GOSSIP       (1UL<<FD_KEYGUARD_PAYLOAD_LG_GOSSIP      )
@@ -75,6 +77,7 @@ FD_STATIC_ASSERT( FD_KEYGUARD_AUTH_VOTERS_MAX<=16UL, auth_voters_max_fits_sign_r
 #define FD_KEYGUARD_PAYLOAD_BLS_PUBKEY   (1UL<<FD_KEYGUARD_PAYLOAD_LG_BLS_PUBKEY  )
 #define FD_KEYGUARD_PAYLOAD_VOTE_HISTORY (1UL<<FD_KEYGUARD_PAYLOAD_LG_VOTE_HISTORY)
 #define FD_KEYGUARD_PAYLOAD_FAILOV       (1UL<<FD_KEYGUARD_PAYLOAD_LG_FAILOV      )
+#define FD_KEYGUARD_PAYLOAD_BAM_AUTH     (1UL<<FD_KEYGUARD_PAYLOAD_LG_BAM_AUTH    )
 
 /* Sign types *********************************************************/
 

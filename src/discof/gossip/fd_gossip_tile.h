@@ -8,6 +8,7 @@
 #include "../../flamenco/leaders/fd_leaders_base.h"
 #include "../../disco/keyguard/fd_keyswitch.h"
 #include "../../disco/gui/fd_gui_gossip_bw.h"
+#include "../../disco/bam/fd_bam_types.h"
 
 typedef struct {
   int         kind;
@@ -106,6 +107,7 @@ struct fd_gossip_tile_ctx {
   fd_gossip_snapshot_hashes_t snap[ 1 ];
   int                         snap_publish;       /* is the version in gossip dirty and needs to be updated? */
   long                        snap_publish_nanos; /* time of the last push                                   */
+  fd_bam_gossip_contact_t bam_contact;
 };
 
 typedef struct fd_gossip_tile_ctx fd_gossip_tile_ctx_t;

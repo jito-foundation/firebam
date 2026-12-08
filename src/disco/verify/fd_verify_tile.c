@@ -8,6 +8,7 @@
 
 #define IN_KIND_QUIC   (0UL)
 #define IN_KIND_BUNDLE (1UL)
+#define IN_KIND_BAM    (3UL)
 
 FD_FN_CONST static inline ulong
 scratch_align( void ) {
@@ -39,7 +40,7 @@ before_frag( fd_verify_ctx_t * ctx,
      prevent interleaving of bundle streams. */
   int is_bundle_packet = (ctx->in_kind[ in_idx ]==IN_KIND_BUNDLE && !sig);
 
-  if( FD_LIKELY( is_bundle_packet || ctx->in_kind[ in_idx ]==IN_KIND_QUIC ) ) {
+  if( FD_LIKELY( is_bundle_packet || ctx->in_kind[ in_idx ]==IN_KIND_QUIC || ctx->in_kind[ in_idx ]==IN_KIND_BAM ) ) {
     return (seq % ctx->round_robin_cnt) != ctx->round_robin_idx;
   } else if( FD_LIKELY( ctx->in_kind[ in_idx ]==IN_KIND_BUNDLE ) ) {
     return ctx->round_robin_idx!=0UL;
@@ -47,6 +48,8 @@ before_frag( fd_verify_ctx_t * ctx,
 
   return 0;
 }
+
+#include "fd_verify_tile_bam.c"
 
 /* Copy the fragment before the stem checks for overruns on unreliable
    inputs. */
@@ -62,6 +65,7 @@ during_frag( fd_verify_ctx_t * ctx,
 
   ulong in_kind = ctx->in_kind[ in_idx ];
   ctx->cur_out = 0UL;
+  if( FD_UNLIKELY( in_kind==IN_KIND_BAM ) ) { fd_verify_tile_bam_during_frag( ctx, in_idx, chunk, sz ); return; }
   if( FD_UNLIKELY( in_kind==IN_KIND_BUNDLE || in_kind==IN_KIND_QUIC ) ) {
     if( FD_UNLIKELY( chunk<ctx->in[in_idx].chunk0 || chunk>ctx->in[in_idx].wmark || sz>FD_TPU_RAW_MTU ) )
       FD_LOG_ERR(( "chunk %lu %lu corrupt, not in range [%lu,%lu,%lu]", chunk, sz, ctx->in[in_idx].chunk0, ctx->in[in_idx].wmark, FD_TPU_RAW_MTU ));
@@ -253,6 +257,7 @@ after_frag( fd_verify_ctx_t *   ctx,
 
   fd_verify_out_ctx_t * out = ctx->out + ctx->cur_out;
   fd_txn_m_t * txnm = (fd_txn_m_t *)fd_chunk_to_laddr( ctx->out_mem, out->chunk );
+  if( FD_UNLIKELY( txnm->source_tpu==FD_TXN_M_TPU_SOURCE_BAM ) ) { fd_verify_tile_bam_after_frag( ctx, seq, sz, tsorig, stem ); return; }
   if( FD_UNLIKELY( txnm->payload_sz>FD_TPU_MTU ) ) {
     FD_LOG_ERR(( "verify: txn payload size %hu exceeds max %lu", txnm->payload_sz, FD_TPU_MTU ));
   }
@@ -361,6 +366,7 @@ unprivileged_init( fd_topo_t const *      topo,
 
     if(      !strcmp( link->name, "quic_verify"  ) ) ctx->in_kind[ i ] = IN_KIND_QUIC;
     else if( !strcmp( link->name, "bundle_verif" ) ) ctx->in_kind[ i ] = IN_KIND_BUNDLE;
+    else if( !strcmp( link->name, "bam_verif"    ) ) ctx->in_kind[ i ] = IN_KIND_BAM;
     else FD_LOG_ERR(( "unexpected link name %s", link->name ));
   }
 
