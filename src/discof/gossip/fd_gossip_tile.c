@@ -15,6 +15,7 @@
 #include "../restore/utils/fd_wfs.h"
 #include "../restore/utils/fd_ssarchive.h"
 #include "../backup/fd_snapmk_tile.h"
+#include "fd_gossip_tile_bam.h"
 
 #define IN_KIND_GOSSVF        (0)
 #define IN_KIND_SHRED_VERSION (1)
@@ -293,6 +294,7 @@ after_credit( fd_gossip_tile_ctx_t * ctx,
     /* the identity key is swapped after the sign tile has been swapped
        because the below function directly sends a sign request. */
     FD_BASE58_ENCODE_32_BYTES( ctx->keyswitch->bytes, _new_id_b58 );
+    fd_gossip_tile_bam_set_identity( ctx );
     fd_gossip_set_identity( ctx->gossip,
                             ctx->keyswitch->bytes,
                             fd_clock_tile_now( ctx->clock ),
@@ -533,6 +535,7 @@ after_frag( fd_gossip_tile_ctx_t * ctx,
     }
     case IN_KIND_SIGN: {
       fd_gossip_sign_response( ctx->gossip, ctx->sign_staged, stem, fd_clock_tile_now( ctx->clock ) );
+      if( FD_UNLIKELY( ctx->bam_contact.ack_pending ) ) fd_gossip_tile_bam_contact_ack( ctx );
       if( FD_UNLIKELY( ctx->is_halting_signing && !fd_gossip_sign_pend_cnt( ctx->gossip ) &&
                        fd_keyswitch_state_query( ctx->keyswitch )==FD_KEYSWITCH_STATE_SWITCH_PENDING ) ) {
         fd_keyswitch_state( ctx->keyswitch, FD_KEYSWITCH_STATE_COMPLETED );
@@ -600,6 +603,7 @@ returnable_frag( fd_gossip_tile_ctx_t * ctx,
       ctx->wfs_boot_slot = manifest->slot;
       break;
     }
+    case IN_KIND_BAM_GOSSIP: fd_gossip_tile_bam_contact_frag( ctx, in_idx, seq, chunk, sz, stem ); break;
     default: FD_LOG_ERR(( "unreachable" ));
   }
 
@@ -709,6 +713,8 @@ unprivileged_init( fd_topo_t const *      topo,
       ctx->in[ i ].kind = IN_KIND_SNAPIN_MANIF;
     } else if( FD_UNLIKELY( !strcmp( link->name, "snapmk_out" ) ) ) {
       ctx->in[ i ].kind = IN_KIND_SNAPMK;
+    } else if( FD_UNLIKELY( !strcmp( link->name, "bam_gossip" ) ) ) {
+      ctx->in[ i ].kind = fd_gossip_tile_bam_init( ctx, topo );
     } else {
       FD_LOG_ERR(( "unexpected input link name %s", link->name ));
     }
