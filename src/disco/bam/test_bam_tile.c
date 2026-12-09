@@ -5218,8 +5218,16 @@ test_bam_ctrl_updates_url_and_sni( fd_wksp_t * wksp ) {
   ulong dropped_before = ctx->metrics.feedback_results_dropped_cnt;
   ctx->bam_stream_reject_hash = 1UL;
 
+  /* The reset ends a session logged healthy long ago.  The disconnected
+     warning waits until the client step logs the change. */
+  ctx->bam_status_logged         = FD_PLUGIN_MSG_BAM_UPDATE_STATUS_CONNECTED_HEALTHY;
+  ctx->last_bam_status_log_nanos = 0L;
   fd_cstr_ncpy( ctrl.sni, "custom.sni.invalid", sizeof( ctrl.sni ) );
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL | FD_BAM_CTRL_CMD_SNI, 1U, "http://new.example.com:8899" )==FD_BAM_CTRL_STATE_SUCCESS );
+  FD_TEST( fd_bam_client_status( ctx )==FD_PLUGIN_MSG_BAM_UPDATE_STATUS_DISCONNECTED && !ctx->last_bam_status_log_nanos );
+  ctx->bam_status_logged = FD_PLUGIN_MSG_BAM_UPDATE_STATUS_DISCONNECTED;
+  fd_bam_tile_housekeeping( ctx );
+  FD_TEST( ctx->last_bam_status_log_nanos );
   FD_TEST( ctrl.enable == 1U );
   FD_TEST( !strcmp( ctrl.url, "http://new.example.com:8899" ) );
   FD_TEST( !strcmp( ctrl.sni, "custom.sni.invalid" ) );
@@ -5303,10 +5311,13 @@ test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   FD_TEST( ctx->registry.on && !ctx->server_fqdn_len );
   FD_TEST( !strcmp( ctrl.url, reg_url ) && !ctrl.sni[0] && !strcmp( ctrl.node, "(none)" ) );
 
-  /* A pick shows as the node; the URL stays the registry's. */
+  /* A pick shows as the node and leaves the request fields alone, since
+     set-bam may be filling them. */
+  fd_cstr_ncpy( ctrl.url, direct, sizeof(ctrl.url) );
   fd_bam_registry_node_t node = { .ip4 = FD_IP4_ADDR( 203, 0, 113, 7 ), .grpc_port = 50056 };
   FD_TEST( fd_bam_tile_dial_node( ctx, &node ) );
-  FD_TEST( !strcmp( ctrl.url, reg_url ) && !ctrl.sni[0] && !strcmp( ctrl.node, "203.0.113.7:50056" ) );
+  FD_TEST( !strcmp( ctrl.url, direct ) && !ctrl.sni[0] && !strcmp( ctrl.node, "203.0.113.7:50056" ) );
+  fd_cstr_ncpy( ctrl.url, reg_url, sizeof(ctrl.url) );
 
   fd_cstr_ncpy( ctrl.sni, "x.example", sizeof(ctrl.sni) );
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_SNI, 1U, NULL )==err );

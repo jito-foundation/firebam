@@ -309,16 +309,14 @@ fd_bam_registry_choose( fd_bam_registry_t *      reg,
     }
   }
 
-  int in_list = 0;
-  if( reg->have_dial ) {
-    for( ulong i=0UL; i<reg->node_cnt; i++ ) {
-      if( reg->nodes[ i ].ip4==reg->dial_ip4 && reg->nodes[ i ].grpc_port==reg->dial_port ) {
-        in_list = 1;
-        break;
-      }
-    }
-  }
-  if( (stuck || !reg->have_dial || !in_list) && reg->cursor<reg->ranked_cnt ) {
+  /* Like jito's needs_pick, a live session is kept after its node leaves
+     the list and replaced at once when it ends.  Switching while live
+     would drop a working session, and near our leader slots the new node
+     refuses the dial. */
+  int keep = live;
+  for( ulong i=0UL; !keep && reg->have_dial && i<reg->node_cnt; i++ )
+    keep = reg->nodes[ i ].ip4==reg->dial_ip4 && reg->nodes[ i ].grpc_port==reg->dial_port;
+  if( (stuck || !reg->have_dial || !keep) && reg->cursor<reg->ranked_cnt ) {
     *out = reg->ranked[ reg->cursor ].node;
     return 1;
   }
