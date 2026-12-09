@@ -371,6 +371,7 @@ test_topology( int          bundle_enabled,
   FD_TEST( (fd_topo_find_tile( topo, "bam",    0UL )!=ULONG_MAX)==bam_enabled );
   if( bam_enabled ) {
     fd_topo_tile_t const * bam = &topo->tiles[ fd_topo_find_tile( topo, "bam", 0UL ) ];
+    FD_TEST( bam->bam.tls_cert_verify ); /* direct https URLs are verified by default */
     /* Execution results reach BAM only through Motor, after it handles
        the microblock carrying them, and pack answers everything else.
        Result feedback never backpressures its producers. */
