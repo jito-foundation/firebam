@@ -42,10 +42,8 @@
 #define FD_BAM_REGISTRY_POLL_NS           ((long)1e9)
 #define FD_BAM_REGISTRY_WARN_INTERVAL_NS  ((long)60e9)
 
-/* A healthy session is left alone this many slots either side of our
-   next leader slot: no fetch, probe, or node switch.  A switch needs
-   about 2 s for the new node's first heartbeat, so this leaves it ~2 s
-   to spare before the window. */
+/* While healthy, fetches and probes wait this many slots either side
+   of our next leader slot, keeping their TLS work out of the window. */
 #define FD_BAM_REGISTRY_LEADER_GUARD_SLOTS (10UL)
 
 struct fd_bam_registry_node {
@@ -308,11 +306,12 @@ fd_bam_registry_near_leader( ulong next_leader_slot,
 }
 
 /* fd_bam_registry_choose returns 1 if the caller should dial *out.
-   The dialed node is replaced once it has been down CONNECT_GRACE,
-   not counting time while hold is set (the leader-schedule wait keeps
-   the client from dialing).  Wrapping the cursor clears the ranking
-   but keeps the stall clock, so the next ranking publishes its best
-   node at once. */
+   A live session is kept even after its node leaves the list.  A down
+   node is replaced at once if it left the list, else once it has been
+   down CONNECT_GRACE, not counting time while hold is set (the
+   leader-schedule wait keeps the client from dialing).  Wrapping the
+   cursor clears the ranking but keeps the stall clock, so the next
+   ranking publishes its best node at once. */
 
 int
 fd_bam_registry_choose( fd_bam_registry_t *      reg,

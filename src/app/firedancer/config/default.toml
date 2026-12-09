@@ -1755,10 +1755,10 @@ telemetry = true
         # with three GetBuilderConfig calls, and the fastest one that
         # answers within 30 ms is dialed.  If it has no healthy session
         # after 20 seconds, the next fastest is dialed.  A healthy
-        # session is not switched within 10 slots of a leader slot of
-        # this validator.  Nodes are dialed over TLS by IP address and
-        # their certificates are always verified, so a registry URL
-        # requires the system CA bundle (see tls_cert_verify).
+        # session is kept even after its node leaves the list.  Nodes
+        # are dialed over TLS by IP address and their certificates are
+        # always verified, so a registry URL requires the system CA
+        # bundle (see tls_cert_verify).
         # `get-bam` shows the node in use.
         url = ""
 
