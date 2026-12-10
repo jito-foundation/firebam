@@ -972,6 +972,27 @@ fd_bam_tile_clear_endpoint( fd_bam_tile_t * ctx ) {
   ctx->enabled = 0U;
 }
 
+/* fd_bam_tile_check_tls checks a direct URL before it is used.  It
+   fails if the URL is https and verified but the system CA bundle was
+   not found, and warns if it is https and unverified. */
+static int
+fd_bam_tile_check_tls( fd_bam_tile_t * ctx,
+                       int             is_ssl,
+                       char *          err,
+                       ulong           err_sz ) {
+  if( !is_ssl ) return 0;
+  if( FD_UNLIKELY( !ctx->registry.cert_verify_cfg ) ) {
+    FD_LOG_WARNING(( "[tiles.bam.tls_cert_verify] is disabled.  The BAM node certificate "
+                     "will not be verified.  This is insecure." ));
+    return 0;
+  }
+  if( FD_UNLIKELY( !ctx->ca_store->cnt ) ) {
+    fd_cstr_printf( err, err_sz, NULL, "BAM https URL needs the system CA certificate bundle, which was not found" );
+    return -1;
+  }
+  return 0;
+}
+
 static char
 fd_bam_tile_apply_ctrl_request( fd_bam_tile_t * ctx,
                                 char *          err,
@@ -1059,6 +1080,7 @@ fd_bam_tile_apply_ctrl_request( fd_bam_tile_t * ctx,
       return -1;
     }
     if( command & FD_BAM_CTRL_CMD_URL ) {
+      if( FD_UNLIKELY( fd_bam_tile_check_tls( ctx, new_ssl, err, err_sz ) ) ) return -1;
       /* Leave registry mode only once the direct URL is known good. */
       if( ctx->registry.on ) fd_bam_registry_disable( ctx );
       fd_cstr_ncpy( ctx->server_fqdn, new_host, sizeof( ctx->server_fqdn ) );
@@ -1140,6 +1162,10 @@ fd_bam_tile_parse_endpoint( fd_bam_tile_t *        ctx,
     fd_bam_tile_ctrl_update_current( ctx );
     return;
   }
+  char err[ FD_BAM_CTRL_ERR_MAX ];
+  if( FD_UNLIKELY( fd_bam_tile_check_tls( ctx, is_ssl, err, sizeof(err) ) ) )
+    FD_LOG_ERR(( "%s.  Install the system CA certificates, or set `[tiles.bam] tls_cert_verify = false` "
+                 "to disable verification (insecure).", err ));
   fd_cstr_fini( fd_cstr_append_text( fd_cstr_init( ctx->server_fqdn ), url->host, url->host_len ) );
   ctx->server_fqdn_len = (ushort)url->host_len;
 
@@ -1220,12 +1246,12 @@ fd_bam_tile_init_tls( fd_bam_tile_t * ctx,
   tls->alpn_sz = sizeof(alpn);
 
   /* BAM's URL may switch to HTTPS or to a registry after sandbox
-     entry, so load the system bundle even when unverified.  A registry
-     URL needs it (see fd_bam_registry_take_url). */
-  if( FD_UNLIKELY( fd_x509_ca_store_load_system( ctx->ca_store )<0L && tile->bam.tls_cert_verify ) )
-    FD_LOG_ERR(( "No system CA certificate bundle found for BAM TLS verification" ));
+     entry, so load the system bundle for any URL.  A verified HTTPS URL
+     and a registry URL need it (fd_bam_tile_check_tls,
+     fd_bam_registry_take_url). */
+  fd_x509_ca_store_load_system( ctx->ca_store );
   ctx->registry.cert_verify_cfg = !!tile->bam.tls_cert_verify;
-  if( FD_UNLIKELY( tile->bam.tls_cert_verify ) ) tls->ca_store = ctx->ca_store;
+  if( FD_LIKELY( tile->bam.tls_cert_verify ) ) tls->ca_store = ctx->ca_store;
 
   fd_tls_t * reg_tls = fd_tls_join( fd_tls_new( ctx->registry.tls ) );
   uchar reg_key[ FD_CHACHA_KEY_SZ ];
