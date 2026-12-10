@@ -9,6 +9,7 @@
    (fd_config_json.c).  X( path ) is invoked once per key. */
 
 #define FD_CONFIG_DEPRECATED_KEYS( X )        \
+  X( tiles.bam.tls_cert_verify )              \
   X( development.bundle.ssl_heap_size_mib )   \
   X( tiles.tower.write_vote_history_file )    \
   X( tiles.repair.slot_max )                  \

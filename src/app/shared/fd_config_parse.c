@@ -210,7 +210,6 @@ fd_config_extract_pod( uchar *       pod,
   CFG_POP1     ( cstr,   tiles.bam.url,                       bam.tiles.url                       );
   CFG_POP1     ( cstr,   tiles.bam.tls_domain_name,           bam.tiles.tls_domain_name           );
   CFG_POP1     ( ulong,  tiles.bam.keepalive_interval_millis, bam.tiles.keepalive_interval_millis );
-  CFG_POP1     ( bool,   tiles.bam.tls_cert_verify,           bam.tiles.tls_cert_verify           );
 
   CFG_POP      ( uint,   tiles.pack.max_pending_transactions              );
   CFG_POP      ( bool,   tiles.pack.use_consumed_cus                      );

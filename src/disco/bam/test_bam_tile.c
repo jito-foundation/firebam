@@ -5254,6 +5254,7 @@ test_bam_ctrl_defaults_bam_ports( fd_wksp_t * wksp ) {
   fd_bam_ctrl_t ctrl;
   setup_ctrl_defaults( ctx, &ctrl );
 
+  ctx->ca_store->cnt = 1UL; /* https needs the system CA bundle */
   uchar const ok  = FD_BAM_CTRL_STATE_SUCCESS;
   uchar const err = FD_BAM_CTRL_STATE_ERROR;
   struct {
@@ -5284,9 +5285,9 @@ test_bam_ctrl_defaults_bam_ports( fd_wksp_t * wksp ) {
   test_bam_env_destroy( env );
 }
 
-/* A registry URL needs the system CA bundle, reports itself and the
-   node it picked, and refuses --sni.  A direct URL that fails
-   validation leaves registry mode on. */
+/* A registry or https URL needs the system CA bundle.  A registry URL
+   reports itself and the node it picked, and refuses --sni.  A direct
+   URL that fails validation leaves registry mode on. */
 static void
 test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   test_bam_env_t env[1];
@@ -5298,9 +5299,15 @@ test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   char const * direct  = "http://testnet.bam.jito.wtf:50055";
   char const * reg_url = "https://registry.example/v1/nodes";
 
+  /* Startup TLS setup always verifies the BAM node. */
+  fd_bam_test_init_tls( ctx );
+  FD_TEST( ctx->tls->ca_store==ctx->ca_store );
+
   ctx->ca_store->cnt = 0UL;
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, reg_url )==err );
   FD_TEST( strstr( ctrl.error, "CA certificate bundle" ) && !ctx->registry.on && !strcmp( ctrl.url, direct ) );
+  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, "https://203.0.113.7:50056" )==err );
+  FD_TEST( strstr( ctrl.error, "CA certificate bundle" ) && !strcmp( ctrl.url, direct ) );
   ctx->ca_store->cnt = 1UL;
 
   fd_cstr_ncpy( ctrl.sni, "x.example", sizeof(ctrl.sni) );
@@ -5332,40 +5339,6 @@ test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, "https://bam.example.com:9443" )==ok );
   FD_TEST( !ctx->registry.on && !ctrl.node[0] && !strcmp( ctrl.url, "https://bam.example.com:9443" ) );
   test_bam_check_endpoint( ctx, "bam.example.com", "bam.example.com", 9443U, 1U );
-
-  test_bam_env_destroy( env );
-}
-
-/* With tls_cert_verify, a direct https URL needs the system CA bundle
-   and plaintext does not.  Unverified https is allowed (with a
-   warning). */
-static void
-test_bam_ctrl_tls_verify( fd_wksp_t * wksp ) {
-  test_bam_env_t env[1];
-  fd_bam_tile_t * ctx = test_bam_env_create( env, wksp );
-  fd_bam_ctrl_t ctrl;
-  setup_ctrl_defaults( ctx, &ctrl );
-  uchar const  ok    = FD_BAM_CTRL_STATE_SUCCESS;
-  uchar const  err   = FD_BAM_CTRL_STATE_ERROR;
-  char const * plain = "http://bam.example.com:50055";
-  char const * https = "https://203.0.113.7:50056";
-
-  ctx->registry.cert_verify_cfg = 1;
-  ctx->ca_store->cnt = 0UL;
-  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, plain )==ok );
-  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, https )==err );
-  FD_TEST( strstr( ctrl.error, "CA certificate bundle" ) && !strcmp( ctrl.url, plain ) );
-  test_bam_check_endpoint( ctx, "bam.example.com", "bam.example.com", 50055U, 0U );
-
-  ctx->ca_store->cnt = 1UL;
-  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, https )==ok );
-  test_bam_check_endpoint( ctx, "203.0.113.7", "203.0.113.7", 50056U, 1U );
-
-  ctx->registry.cert_verify_cfg = 0;
-  ctx->ca_store->cnt = 0UL;
-  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, plain )==ok );
-  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, https )==ok );
-  test_bam_check_endpoint( ctx, "203.0.113.7", "203.0.113.7", 50056U, 1U );
 
   test_bam_env_destroy( env );
 }
@@ -7177,7 +7150,6 @@ main( int     argc,
   test_bam_ctrl_updates_url_and_sni( wksp );
   test_bam_ctrl_defaults_bam_ports( wksp );
   test_bam_ctrl_registry( wksp );
-  test_bam_ctrl_tls_verify( wksp );
   test_bam_ctrl_toggle_enable_updates_runtime_state( wksp );
   test_bam_ctrl_enable_from_dormant_then_set_url( wksp );
 

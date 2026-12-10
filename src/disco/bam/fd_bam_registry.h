@@ -96,7 +96,6 @@ typedef struct fd_bam_registry_warn fd_bam_registry_warn_t;
 
 struct fd_bam_registry {
   uchar  on;
-  uchar  cert_verify_cfg; /* tiles.bam.tls_cert_verify; kept for direct URLs */
   uchar  have_dial;
   uchar  paused;   /* BAM disabled */
   uchar  ssl;
@@ -254,8 +253,7 @@ fd_bam_registry_take_url( fd_bam_tile_t *  ctx,
                           char *           err,
                           ulong            err_sz );
 
-/* fd_bam_registry_disable drops registry mode and closes its socket.
-   When cert_verify_cfg is off, the main client stops verifying too. */
+/* fd_bam_registry_disable drops registry mode and closes its socket. */
 
 void
 fd_bam_registry_disable( fd_bam_tile_t * ctx );

@@ -399,7 +399,6 @@ test_take_url( void ) {
   FD_TEST( ctx->registry.on && ctx->registry.ssl );
   FD_TEST( ctx->registry.port==443 );
   FD_TEST( ctx->registry.stalled_at && !ctx->registry.stalled_ns );
-  FD_TEST( ctx->tls->ca_store==ctx->ca_store );
 
   char const * reg_port = "https://registry.example:8443/v1/nodes";
   FD_TEST( fd_url_parse_cstr( url, reg_port, strlen( reg_port ), NULL ) );
@@ -412,7 +411,6 @@ test_take_url( void ) {
   FD_TEST( ctx->registry.on ); /* the caller leaves registry mode */
   fd_bam_registry_disable( ctx );
   FD_TEST( !ctx->registry.on );
-  FD_TEST( !ctx->tls->ca_store );
 }
 
 static int

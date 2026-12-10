@@ -972,21 +972,15 @@ fd_bam_tile_clear_endpoint( fd_bam_tile_t * ctx ) {
   ctx->enabled = 0U;
 }
 
-/* fd_bam_tile_check_tls checks a direct URL before it is used.  It
-   fails if the URL is https and verified but the system CA bundle was
-   not found, and warns if it is https and unverified. */
+/* fd_bam_tile_check_tls checks a direct URL before it is used.  BAM
+   node certificates are always verified, so an https URL fails if the
+   system CA bundle was not found. */
 static int
 fd_bam_tile_check_tls( fd_bam_tile_t * ctx,
                        int             is_ssl,
                        char *          err,
                        ulong           err_sz ) {
-  if( !is_ssl ) return 0;
-  if( FD_UNLIKELY( !ctx->registry.cert_verify_cfg ) ) {
-    FD_LOG_WARNING(( "[tiles.bam.tls_cert_verify] is disabled.  The BAM node certificate "
-                     "will not be verified.  This is insecure." ));
-    return 0;
-  }
-  if( FD_UNLIKELY( !ctx->ca_store->cnt ) ) {
+  if( FD_UNLIKELY( is_ssl && !ctx->ca_store->cnt ) ) {
     fd_cstr_printf( err, err_sz, NULL, "BAM https URL needs the system CA certificate bundle, which was not found" );
     return -1;
   }
@@ -1164,8 +1158,7 @@ fd_bam_tile_parse_endpoint( fd_bam_tile_t *        ctx,
   }
   char err[ FD_BAM_CTRL_ERR_MAX ];
   if( FD_UNLIKELY( fd_bam_tile_check_tls( ctx, is_ssl, err, sizeof(err) ) ) )
-    FD_LOG_ERR(( "%s.  Install the system CA certificates, or set `[tiles.bam] tls_cert_verify = false` "
-                 "to disable verification (insecure).", err ));
+    FD_LOG_ERR(( "%s.  Install the system CA certificates, or use an http URL.", err ));
   fd_cstr_fini( fd_cstr_append_text( fd_cstr_init( ctx->server_fqdn ), url->host, url->host_len ) );
   ctx->server_fqdn_len = (ushort)url->host_len;
 
@@ -1232,8 +1225,7 @@ fd_bam_tls_keylog( void const * handshake,
 }
 
 static void
-fd_bam_tile_init_tls( fd_bam_tile_t * ctx,
-                      fd_topo_tile_t const * tile ) {
+fd_bam_tile_init_tls( fd_bam_tile_t * ctx ) {
   fd_tls_t * tls = fd_tls_join( fd_tls_new( ctx->tls ) );
   uchar rng_key[ FD_CHACHA_KEY_SZ ];
   if( FD_UNLIKELY( !fd_rng_secure( rng_key, sizeof(rng_key) ) ) ) FD_LOG_CRIT(( "fd_rng_secure failed" ));
@@ -1246,12 +1238,10 @@ fd_bam_tile_init_tls( fd_bam_tile_t * ctx,
   tls->alpn_sz = sizeof(alpn);
 
   /* BAM's URL may switch to HTTPS or to a registry after sandbox
-     entry, so load the system bundle for any URL.  A verified HTTPS URL
-     and a registry URL need it (fd_bam_tile_check_tls,
-     fd_bam_registry_take_url). */
+     entry, so load the system bundle for any URL.  An HTTPS or registry
+     URL needs it (fd_bam_tile_check_tls, fd_bam_registry_take_url). */
   fd_x509_ca_store_load_system( ctx->ca_store );
-  ctx->registry.cert_verify_cfg = !!tile->bam.tls_cert_verify;
-  if( FD_LIKELY( tile->bam.tls_cert_verify ) ) tls->ca_store = ctx->ca_store;
+  tls->ca_store = ctx->ca_store;
 
   fd_tls_t * reg_tls = fd_tls_join( fd_tls_new( ctx->registry.tls ) );
   uchar reg_key[ FD_CHACHA_KEY_SZ ];
@@ -1259,6 +1249,11 @@ fd_bam_tile_init_tls( fd_bam_tile_t * ctx,
   fd_chacha_rng_init( ctx->registry.rng, reg_key, FD_CHACHA_RNG_ALGO_CHACHA8 );
   fd_memzero_explicit( reg_key, sizeof(reg_key) );
   reg_tls->rng = ctx->registry.rng;
+}
+
+void
+fd_bam_test_init_tls( fd_bam_tile_t * ctx ) {
+  fd_bam_tile_init_tls( ctx );
 }
 
 /* bam_topo_prop_obj returns the topology object named by the topo
@@ -1307,7 +1302,7 @@ privileged_init( fd_topo_t const *      topo,
     FD_LOG_ERR(( "open(%s) failed (%i-%s)", tile->bam.key_log_path, errno, fd_io_strerror( errno ) ));
 
   /* Load trust roots before sandbox entry; set-bam can enable HTTPS later. */
-  fd_bam_tile_init_tls( ctx, tile );
+  fd_bam_tile_init_tls( ctx );
 
   if( FD_UNLIKELY( !fd_netdb_open_fds( ctx->netdb_fds ) ) ) FD_LOG_ERR(( "fd_netdb_open_fds failed" ));
 
