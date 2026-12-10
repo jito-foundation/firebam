@@ -367,6 +367,30 @@ test_rank_and_choose( void ) {
   FD_TEST( out.ip4==nodes[0].ip4 && out.grpc_port==nodes[0].grpc_port );
   reg->ranked_cnt = 0UL;
   FD_TEST( !fd_bam_registry_choose( reg, 0, 0, t+93000000002L, &out ) );
+
+  /* Like jito-solana, a validator that fails over, leaves the leader
+     schedule and comes back starts over from the best node, but a live
+     session is kept until it ends. */
+  long u = t+100000000000L;
+  reg->ranked_cnt = 2UL;
+  reg->ranked[0].node = nodes[0];
+  reg->ranked[1].node = nodes[1];
+  reg->cursor     = 0UL;
+  reg->dial_ip4   = nodes[0].ip4;
+  reg->dial_port  = nodes[0].grpc_port;
+  reg->stalled_ns = 0L;
+  reg->stalled_at = u;
+  FD_TEST( fd_bam_registry_choose( reg, 0, 0, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS, &out ) ); /* stuck: fail over */
+  FD_TEST( reg->cursor==1UL && out.ip4==nodes[1].ip4 );
+  reg->dial_ip4 = nodes[1].ip4; /* the caller dials it */
+  FD_TEST( !fd_bam_registry_choose( reg, 1, 0, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS+1L, &out ) );
+  FD_TEST( !fd_bam_registry_choose( reg, 1, 1, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS+2L, &out ) ); /* unscheduled, still live */
+  FD_TEST( reg->cursor==1UL );
+  FD_TEST( fd_bam_registry_choose( reg, 0, 1, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS+3L, &out ) ); /* the node ended it */
+  FD_TEST( !reg->cursor && out.ip4==nodes[0].ip4 );
+  reg->dial_ip4 = nodes[0].ip4;
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 1, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS+4L, &out ) );
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS+5L, &out ) ); /* scheduled again */
 }
 
 static void

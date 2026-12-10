@@ -305,7 +305,8 @@ fd_bam_registry_near_leader( ulong next_leader_slot,
    A live session is kept even after its node leaves the list.  A down
    node is replaced at once if it left the list, else once it has been
    down CONNECT_GRACE.  hold (no leader slot known this epoch, so every
-   node would refuse us) restarts that clock.  Wrapping the cursor
+   node would refuse us) restarts that clock and, without a live session,
+   moves the pick to the best ranked node.  Wrapping the cursor
    clears the ranking but keeps the stall clock, so the next ranking
    publishes its best node at once. */
 

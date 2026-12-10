@@ -289,6 +289,11 @@ fd_bam_registry_choose( fd_bam_registry_t *      reg,
   else reg->stalled_ns += fd_long_max( now-reg->stalled_at, 0L );
   reg->stalled_at = now;
   int stuck = !live && reg->stalled_ns>=FD_BAM_REGISTRY_CONNECT_GRACE_NS;
+  /* Like jito-solana, a validator no node admits starts over from the
+     best node, so one that failed over does not return to its failover
+     node once it is back on the leader schedule. */
+  int restart = hold && !live;
+  if( restart ) reg->cursor = 0UL;
 
   int on_pick = 0;
   if( reg->have_dial && reg->cursor<reg->ranked_cnt ) {
@@ -310,7 +315,7 @@ fd_bam_registry_choose( fd_bam_registry_t *      reg,
   int keep = live;
   for( ulong i=0UL; !keep && reg->have_dial && i<reg->node_cnt; i++ )
     keep = reg->nodes[ i ].ip4==reg->dial_ip4 && reg->nodes[ i ].grpc_port==reg->dial_port;
-  if( (stuck || !reg->have_dial || !keep) && reg->cursor<reg->ranked_cnt ) {
+  if( (stuck || !reg->have_dial || !keep || (restart && !on_pick)) && reg->cursor<reg->ranked_cnt ) {
     *out = reg->ranked[ reg->cursor ].node;
     return 1;
   }
