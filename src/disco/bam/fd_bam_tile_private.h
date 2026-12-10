@@ -31,6 +31,8 @@ typedef enum {
 #define FD_BAM_UNKNOWN_FIELD_NOTICE_INTERVAL_NS ((long)600e9) /* 10 minutes */
 #define FD_BAM_DISCONNECTED_WARN_INTERVAL_NS ((long)30e9) /* 30 seconds between warnings while BAM stays disconnected */
 #define FD_BAM_LEADER_STATE_EXPIRY_GRACE_NS ((long)10e6) /* 10 ms */
+#define FD_BAM_SLOT_TAIL_REMAINING_MIN_US (1000L)
+#define FD_BAM_SLOT_TAIL_REMAINING_MAX_US (100000L)
 #define FD_BAM_LEADER_SCHEDULE_RECHECK_SLOT_DELTA 64UL
 #define FD_BAM_LEADER_SCHEDULE_RECHECK_WALLCLOCK_NS ((long)15e9)
 /* Every replayed slot is a leader schedule recheck from this many slots
@@ -589,6 +591,17 @@ fd_bam_leader_state_suppress_reason_cstr( uint reason ) {
   case FD_METRICS_ENUM_BAM_LEADER_STATE_SUPPRESS_REASON_V_SCHEDULER_REJECTED_IDX: return "scheduler_rejected";
   default:                                            return "unknown";
   }
+}
+
+/* Microseconds from now_ns until slot_end_ns, at most
+   FD_BAM_SLOT_TAIL_REMAINING_MAX_US.  0 without a slot end or when less
+   than FD_BAM_SLOT_TAIL_REMAINING_MIN_US remains. */
+FD_FN_CONST static inline uint
+fd_bam_slot_tail_remaining_us( long slot_end_ns,
+                               long now_ns ) {
+  long left_us = slot_end_ns ? ( slot_end_ns - now_ns )/1000L : 0L;
+  return left_us<FD_BAM_SLOT_TAIL_REMAINING_MIN_US ? 0U
+       : (uint)fd_long_min( left_us, FD_BAM_SLOT_TAIL_REMAINING_MAX_US );
 }
 
 static inline int

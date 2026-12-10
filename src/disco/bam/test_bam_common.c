@@ -397,10 +397,11 @@ FD_FN_UNUSED static void
 test_bam_expect_leader_state( fd_bam_tile_t * state,
                               ulong           slot,
                               uint            tick,
+                              uint            slot_tail_remaining_us,
                               ulong           cu_budget_remaining ) {
   test_bam_decoded_message_t decoded;
   fd_bam_pb_leader_state_t const * ls = &test_bam_expect_msg( state, &decoded, FD_BAM_PB_SCHEDULER_MESSAGE_V0_LEADER_STATE_TAG )->msg.leader_state;
-  FD_TEST( ls->slot==slot && ls->tick==tick && ls->slot_cu_budget_remaining==cu_budget_remaining );
+  FD_TEST( ls->slot==slot && ls->tick==tick && ls->slot_tail_remaining_us==slot_tail_remaining_us && ls->slot_cu_budget_remaining==cu_budget_remaining );
 }
 
 /* Flushes the one queued result and returns it as the node decodes it. */

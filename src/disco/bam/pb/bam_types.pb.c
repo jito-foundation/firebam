@@ -219,6 +219,7 @@ fd_bam_pb_leader_state_encode( fd_pb_encoder_t * enc,
   if( msg->slot && FD_UNLIKELY( !fd_pb_push_uint64( enc, 1U, msg->slot ) ) ) return 0;
   if( msg->tick && FD_UNLIKELY( !fd_pb_push_uint32( enc, 2U, msg->tick ) ) ) return 0;
   if( msg->slot_cu_budget_remaining && FD_UNLIKELY( !fd_pb_push_uint32( enc, 3U, msg->slot_cu_budget_remaining ) ) ) return 0;
+  if( msg->slot_tail_remaining_us && FD_UNLIKELY( !fd_pb_push_uint32( enc, 4U, msg->slot_tail_remaining_us ) ) ) return 0;
   return 1;
 }
 
@@ -239,6 +240,9 @@ fd_bam_pb_leader_state_decode( fd_pb_inbuf_t * in,
       break;
     case 3:
       if( FD_UNLIKELY( !fd_pb_dec_uint32( tlv, &msg->slot_cu_budget_remaining ) ) ) return 0;
+      break;
+    case 4:
+      if( FD_UNLIKELY( !fd_pb_dec_uint32( tlv, &msg->slot_tail_remaining_us ) ) ) return 0;
       break;
     default:
       if( FD_UNLIKELY( !fd_pb_dec_skip( in, tlv ) ) ) return 0;
