@@ -5266,6 +5266,7 @@ test_bam_ctrl_defaults_bam_ports( fd_wksp_t * wksp ) {
   fd_bam_ctrl_t ctrl;
   setup_ctrl_defaults( ctx, &ctrl );
 
+  ctx->ca_store->cnt = 1UL; /* https needs the system CA bundle */
   uchar const ok  = FD_BAM_CTRL_STATE_SUCCESS;
   uchar const err = FD_BAM_CTRL_STATE_ERROR;
   struct {
@@ -5353,9 +5354,8 @@ test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   test_bam_env_destroy( env );
 }
 
-/* With tls_cert_verify, a direct https URL needs the system CA bundle
-   and plaintext does not.  Unverified https is allowed (with a
-   warning). */
+/* A direct https URL needs the system CA bundle and plaintext does
+   not. */
 static void
 test_bam_ctrl_tls_verify( fd_wksp_t * wksp ) {
   test_bam_env_t env[1];
@@ -5367,7 +5367,6 @@ test_bam_ctrl_tls_verify( fd_wksp_t * wksp ) {
   char const * plain = "http://bam.example.com:50055";
   char const * https = "https://203.0.113.7:50056";
 
-  ctx->registry.cert_verify_cfg = 1;
   ctx->ca_store->cnt = 0UL;
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, plain )==ok );
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, https )==err );
@@ -5375,12 +5374,6 @@ test_bam_ctrl_tls_verify( fd_wksp_t * wksp ) {
   test_bam_check_endpoint( ctx, "bam.example.com", "bam.example.com", 50055U, 0U );
 
   ctx->ca_store->cnt = 1UL;
-  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, https )==ok );
-  test_bam_check_endpoint( ctx, "203.0.113.7", "203.0.113.7", 50056U, 1U );
-
-  ctx->registry.cert_verify_cfg = 0;
-  ctx->ca_store->cnt = 0UL;
-  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, plain )==ok );
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, https )==ok );
   test_bam_check_endpoint( ctx, "203.0.113.7", "203.0.113.7", 50056U, 1U );
 

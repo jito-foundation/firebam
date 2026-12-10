@@ -15,8 +15,7 @@ struct fd_topo_tile_bam {
   char  key_log_path[ PATH_MAX ];
   ulong buf_sz;
   ulong keepalive_interval_nanos;
-  uchar tls_cert_verify : 1;
-  uchar dump_bam_mode   : 2;
+  uchar dump_bam_mode : 2;
 };
 typedef struct fd_topo_tile_bam fd_topo_tile_bam_t;
 

@@ -331,7 +331,6 @@ fd_bam_registry_disable( fd_bam_tile_t * ctx ) {
   reg->node_cnt   = 0UL;
   reg->ranked_cnt = 0UL;
   reg->have_dial  = 0;
-  if( !reg->cert_verify_cfg ) ctx->tls->ca_store = NULL;
 }
 
 int
@@ -383,7 +382,6 @@ fd_bam_registry_take_url( fd_bam_tile_t *  ctx,
   }
   fd_cstr_ncpy( reg->url, raw, sizeof(reg->url) );
   reg->on = 1;
-  ctx->tls->ca_store = ctx->ca_store;
   return 1;
 }
 
