@@ -272,16 +272,14 @@ fd_bam_registry_step( fd_bam_tile_t * ctx,
                       long *          deadline );
 
 /* fd_bam_registry_on_fetch replaces the cached list when any node
-   differs, region included, and drops the ranking.  live is non-zero
-   when the session is CONNECTED_HEALTHY.  Returns 1 if the list
-   changed. */
+   differs, region included, and drops the ranking.  Returns 1 if the
+   list changed. */
 
 int
 fd_bam_registry_on_fetch( fd_bam_registry_t *            reg,
                           fd_bam_registry_node_t const * nodes,
                           ulong                          cnt,
                           long                           now,
-                          int                            live,
                           fd_rng_t *                     rng );
 
 /* fd_bam_registry_finish_round sorts by RTT and drops nodes slower
@@ -306,10 +304,10 @@ fd_bam_registry_near_leader( ulong next_leader_slot,
 /* fd_bam_registry_choose returns 1 if the caller should dial *out.
    A live session is kept even after its node leaves the list.  A down
    node is replaced at once if it left the list, else once it has been
-   down CONNECT_GRACE, not counting time while hold is set (the
-   leader-schedule wait keeps the client from dialing).  Wrapping the
-   cursor clears the ranking but keeps the stall clock, so the next
-   ranking publishes its best node at once. */
+   down CONNECT_GRACE.  hold (no leader slot known this epoch, so every
+   node would refuse us) restarts that clock.  Wrapping the cursor
+   clears the ranking but keeps the stall clock, so the next ranking
+   publishes its best node at once. */
 
 int
 fd_bam_registry_choose( fd_bam_registry_t *      reg,

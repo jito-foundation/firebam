@@ -278,12 +278,12 @@ test_rank_and_choose( void ) {
   nodes[0].ip4 = 1U; nodes[0].grpc_port = 50056; strcpy( nodes[0].region, "a" );
   nodes[1].ip4 = 2U; nodes[1].grpc_port = 50056; strcpy( nodes[1].region, "b" );
   long now = 100000000000L;
-  fd_bam_registry_on_fetch( reg, nodes, 2UL, now, 0, rng );
+  fd_bam_registry_on_fetch( reg, nodes, 2UL, now, rng );
   FD_TEST( reg->node_cnt==2UL );
-  FD_TEST( reg->resync_at==now+FD_BAM_REGISTRY_RESYNC_STALLED_NS );
+  FD_TEST( reg->resync_at>=now+FD_BAM_REGISTRY_RESYNC_LIVE_NS/2 && reg->resync_at<=now+FD_BAM_REGISTRY_RESYNC_LIVE_NS );
   FD_TEST( reg->probe_at==now );
 
-  fd_bam_registry_on_fetch( reg, nodes, 2UL, now+3000000000L, 1, rng );
+  fd_bam_registry_on_fetch( reg, nodes, 2UL, now+3000000000L, rng );
   FD_TEST( reg->probe_at==now ); /* unchanged list keeps the ranking clock */
   FD_TEST( reg->resync_at>=now+3000000000L+FD_BAM_REGISTRY_RESYNC_LIVE_NS/2 );
   FD_TEST( reg->resync_at<=now+3000000000L+FD_BAM_REGISTRY_RESYNC_LIVE_NS );
@@ -294,13 +294,13 @@ test_rank_and_choose( void ) {
   FD_TEST( !parse( "{\"nodes\":[{\"ip\":\"2.0.0.0\",\"grpc_port\":50056,\"region\":\"\\u0062\"},"
                                "{\"ip\":\"1.0.0.0\",\"grpc_port\":50056,\"region\":\"\\u0061\"}]}", parsed, &parsed_cnt ) );
   FD_TEST( parsed_cnt==2UL );
-  FD_TEST( !fd_bam_registry_on_fetch( reg, parsed, parsed_cnt, now+3000000000L, 1, rng ) );
+  FD_TEST( !fd_bam_registry_on_fetch( reg, parsed, parsed_cnt, now+3000000000L, rng ) );
   FD_TEST( reg->probe_at==now );
 
   /* jito compares whole ServedNodes, so a region change re-probes */
   reg->ranked_cnt = 1UL;
   nodes[0].region[0] = 'z';
-  fd_bam_registry_on_fetch( reg, nodes, 2UL, now+3000000000L, 1, rng );
+  fd_bam_registry_on_fetch( reg, nodes, 2UL, now+3000000000L, rng );
   FD_TEST( reg->ranked_cnt==0UL );
   FD_TEST( reg->probe_at==now+3000000000L );
   FD_TEST( reg->nodes[0].region[0]=='z' );
@@ -345,15 +345,16 @@ test_rank_and_choose( void ) {
   FD_TEST( !fd_bam_registry_choose( reg, 1, 0, now+2000000000L, &out ) );
   FD_TEST( !reg->stalled_ns );
 
-  /* The leader-schedule wait does not count toward the grace period;
-     dialing time does. */
+  /* Every node refuses us without a leader slot this epoch, so hold
+     restarts the clock, even past the grace period on the only ranked
+     node, which would otherwise re-probe every PROBE_COOLDOWN. */
   long t = now+2000000000L;
-  FD_TEST( !fd_bam_registry_choose( reg, 0, 1, t+30000000000L, &out ) );
-  FD_TEST( !reg->stalled_ns );
-  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, t+30000000000L+FD_BAM_REGISTRY_CONNECT_GRACE_NS-1L, &out ) );
-  FD_TEST( !fd_bam_registry_choose( reg, 0, 1, t+90000000000L, &out ) );
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, t+FD_BAM_REGISTRY_CONNECT_GRACE_NS-1L, &out ) );
   FD_TEST( reg->stalled_ns==FD_BAM_REGISTRY_CONNECT_GRACE_NS-1L );
-  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, t+90000000001L, &out ) ); /* stuck, but already on the only ranked node */
+  reg->stalled_ns = FD_BAM_REGISTRY_CONNECT_GRACE_NS;
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 1, t+90000000000L, &out ) );
+  FD_TEST( !reg->stalled_ns && reg->ranked_cnt==1UL );
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, t+90000000001L+FD_BAM_REGISTRY_CONNECT_GRACE_NS, &out ) ); /* stuck, but already on the only ranked node */
   FD_TEST( !reg->ranked_cnt );
   reg->ranked_cnt = 1UL;
   FD_TEST( !fd_bam_registry_choose( reg, 1, 0, t+90000000002L, &out ) );
@@ -1115,7 +1116,7 @@ test_probe_tls( int  mode,
   node->delay_ns = delay_ms*(long)1e6;
   nodes[0].ip4 = FD_IP4_ADDR( 127, 0, 0, 1 );
   take( ctx, "http://127.0.0.1:1/v1/nodes" );
-  fd_bam_registry_on_fetch( reg, nodes, 1UL, fd_bam_now(), 0, ctx->rng ); /* next fetch in 2 s */
+  fd_bam_registry_on_fetch( reg, nodes, 1UL, fd_bam_now(), ctx->rng );
 
   int  busy = 0;
   long dl   = 0L;
@@ -1197,7 +1198,7 @@ test_probe_round( int waker ) {
   close( lfd[0] ); /* refused */
 
   take( ctx, "http://127.0.0.1:1/v1/nodes" );
-  fd_bam_registry_on_fetch( reg, nodes, 2UL, fd_bam_now(), 0, ctx->rng ); /* next fetch in 2 s */
+  fd_bam_registry_on_fetch( reg, nodes, 2UL, fd_bam_now(), ctx->rng );
 
   int  busy = 0;
   long dl   = 0L;

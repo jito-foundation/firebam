@@ -5343,6 +5343,56 @@ test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   test_bam_env_destroy( env );
 }
 
+/* Every node refuses an identity with no leader slot this epoch, e.g. a
+   hot spare, so its leader schedule recheck dials neither fail over nor
+   refetch the registry every 2 s. */
+static void
+test_bam_registry_unscheduled( fd_wksp_t * wksp ) {
+  test_bam_env_t env[1];
+  fd_bam_tile_t * ctx = test_bam_env_create( env, wksp );
+  fd_bam_ctrl_t ctrl;
+  setup_ctrl_defaults( ctx, &ctrl );
+  ctx->ca_store->cnt = 1UL;
+  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, "https://registry.example/v1/nodes" )==FD_BAM_CTRL_STATE_SUCCESS );
+  fd_bam_registry_t * reg = &ctx->registry;
+  fd_bam_registry_node_t nodes[2] = {
+    { .ip4 = FD_IP4_ADDR( 203, 0, 113, 7 ), .grpc_port = 50056 },
+    { .ip4 = FD_IP4_ADDR( 203, 0, 113, 8 ), .grpc_port = 50056 }
+  };
+  fd_bam_registry_on_fetch( reg, nodes, 2UL, fd_bam_now(), ctx->rng );
+  for( ulong i=0UL; i<2UL; i++ ) {
+    reg->ranked[ i ].node   = nodes[ i ];
+    reg->ranked[ i ].rtt_us = 1UL+i;
+  }
+  reg->ranked_cnt = 2UL;
+  FD_TEST( fd_bam_tile_dial_node( ctx, &nodes[0] ) );
+  long const resync = reg->resync_at;
+
+  ctx->replay_in_idx    = 0UL;
+  ctx->next_leader_slot = ULONG_MAX;
+  ctx->epoch_slot_cnt   = 0UL;
+  ctx->tcp_sock         = socket( AF_INET, SOCK_STREAM, 0 ); /* a leader schedule recheck dial */
+  FD_TEST( ctx->tcp_sock>=0 );
+  int  busy = 0;
+  long dl   = 0L;
+  reg->stalled_ns = FD_BAM_REGISTRY_CONNECT_GRACE_NS-1L;
+  reg->stalled_at = fd_bam_now()-(long)1e9;
+  fd_bam_registry_step( ctx, &busy, &dl );
+  FD_TEST( !reg->stalled_ns );
+  FD_TEST( !reg->cursor && reg->dial_ip4==nodes[0].ip4 && ctx->tcp_sock>=0 );
+  FD_TEST( reg->resync_at==resync );
+
+  /* Scheduled, the same dial is a stall. */
+  ctx->next_leader_slot = 1000UL;
+  reg->stalled_ns = FD_BAM_REGISTRY_CONNECT_GRACE_NS-1L;
+  reg->stalled_at = fd_bam_now()-(long)1e9;
+  fd_bam_registry_step( ctx, &busy, &dl );
+  FD_TEST( reg->cursor==1UL && reg->dial_ip4==nodes[1].ip4 );
+  FD_TEST( reg->resync_at<=fd_bam_now()+FD_BAM_REGISTRY_RESYNC_STALLED_NS );
+
+  test_bam_env_destroy( env );
+}
+
 static void
 test_bam_ctrl_toggle_enable_updates_runtime_state( fd_wksp_t * wksp ) {
   /* Validate that toggling enable pauses connectivity and clears the status latch. */
@@ -7150,6 +7200,7 @@ main( int     argc,
   test_bam_ctrl_updates_url_and_sni( wksp );
   test_bam_ctrl_defaults_bam_ports( wksp );
   test_bam_ctrl_registry( wksp );
+  test_bam_registry_unscheduled( wksp );
   test_bam_ctrl_toggle_enable_updates_runtime_state( wksp );
   test_bam_ctrl_enable_from_dormant_then_set_url( wksp );
 
