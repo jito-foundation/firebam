@@ -413,6 +413,38 @@ pack_tile_append_bam_work( fd_pack_ctx_t * ctx,
 #define PACK_BAM_EVICT_PACK_EVICTED (2)
 
 static void
+pack_tile_finish_evicted_bam_work( fd_pack_ctx_t *         ctx,
+                                   pack_bam_work_t const * item,
+                                   int                     by_pack ) {
+  pack_tile_log_bam_drop( ctx, "post_pending_validation", by_pack ? "pending_evicted_by_pack" : "pending_evicted_outside_slot",
+                          (uint)!by_pack, 0, PACK_BAM_DROP_PENDING, item->seq_id, item->txn_cnt, item->max_schedule_slot,
+                          item->blockhash_height, item->first_rx_ts_ns, item->sig[ 0 ] );
+  ctx->bam_work_item_stage_cnt[ FD_METRICS_ENUM_PACK_BAM_WORK_STATE_V_PENDING_EVICTED_IDX ]++;
+  pack_tile_note_bam_first_outcome( ctx,
+                                    FD_METRICS_ENUM_PACK_BAM_WORK_FIRST_RESULT_V_PENDING_EVICTED_IDX,
+                                    item->first_rx_ts_ns,
+                                    pack_tile_wallclock_from_ticks( ctx, fd_tickcount() ) );
+
+  fd_bam_bundle_result_t res = fd_bam_result_base( item->seq_id, item->scheduler_gen, item->max_schedule_slot, item->txn_cnt );
+  if( by_pack ) {
+    /* Pack dropped it to make room, so report it the same way an
+       insert that lost the priority contest is reported. */
+    res.scheduling_error = FD_BAM_SCHED_ERR_CONTAINER_FULL;
+  } else {
+    ctx->bam_pending_work_evicted_cnt[ item->txn_cnt==1U
+        ? FD_METRICS_ENUM_PACK_BAM_WORK_INVALID_REASON_V_SINGLE_OUTSIDE_SLOT_IDX
+        : FD_METRICS_ENUM_PACK_BAM_WORK_INVALID_REASON_V_BUNDLE_OUTSIDE_SLOT_IDX ]++;
+    ulong deleted = fd_pack_delete_bam_bundle( ctx->pack,
+                                               (fd_ed25519_sig_t const *)(void const *)&item->sig[ 0 ],
+                                               item->seq_id,
+                                               item->scheduler_gen );
+    FD_MCNT_INC( PACK, TXN_DROPPED_EXPIRED, deleted ); /* outlived its slot window, not evicted for room */
+    res.scheduling_error = FD_BAM_SCHED_ERR_OUTSIDE_SLOT;
+  }
+  pack_tile_publish_bam_result( ctx, &res );
+}
+
+static void
 pack_tile_evict_invalid_pending_bam_work( fd_pack_ctx_t * ctx,
                                           int             mode ) {
   int   by_pack      = mode==PACK_BAM_EVICT_PACK_EVICTED;
@@ -432,34 +464,34 @@ pack_tile_evict_invalid_pending_bam_work( fd_pack_ctx_t * ctx,
     pack_bam_work_t item = *work;
     pack_tile_bam_index_remove_work( ctx, src );
     ctx->bam_work_cnt--;
-    pack_tile_log_bam_drop( ctx, "post_pending_validation", by_pack ? "pending_evicted_by_pack" : "pending_evicted_outside_slot",
-                            (uint)!by_pack, 0, PACK_BAM_DROP_PENDING, item.seq_id, item.txn_cnt, item.max_schedule_slot,
-                            item.blockhash_height, item.first_rx_ts_ns, item.sig[ 0 ] );
-    ctx->bam_work_item_stage_cnt[ FD_METRICS_ENUM_PACK_BAM_WORK_STATE_V_PENDING_EVICTED_IDX ]++;
-    pack_tile_note_bam_first_outcome( ctx,
-                                      FD_METRICS_ENUM_PACK_BAM_WORK_FIRST_RESULT_V_PENDING_EVICTED_IDX,
-                                      item.first_rx_ts_ns,
-                                      pack_tile_wallclock_from_ticks( ctx, fd_tickcount() ) );
-
-    fd_bam_bundle_result_t res = fd_bam_result_base( item.seq_id, item.scheduler_gen, item.max_schedule_slot, item.txn_cnt );
-    if( by_pack ) {
-      /* Pack dropped it to make room, so report it the same way an
-         insert that lost the priority contest is reported. */
-      res.scheduling_error = FD_BAM_SCHED_ERR_CONTAINER_FULL;
-    } else {
-      ctx->bam_pending_work_evicted_cnt[ item.txn_cnt==1U
-          ? FD_METRICS_ENUM_PACK_BAM_WORK_INVALID_REASON_V_SINGLE_OUTSIDE_SLOT_IDX
-          : FD_METRICS_ENUM_PACK_BAM_WORK_INVALID_REASON_V_BUNDLE_OUTSIDE_SLOT_IDX ]++;
-      ulong deleted = fd_pack_delete_bam_bundle( ctx->pack,
-                                                 (fd_ed25519_sig_t const *)(void const *)&item.sig[ 0 ],
-                                                 item.seq_id,
-                                                 item.scheduler_gen );
-      FD_MCNT_INC( PACK, TXN_DROPPED_EXPIRED, deleted ); /* outlived its slot window, not evicted for room */
-      res.scheduling_error = FD_BAM_SCHED_ERR_OUTSIDE_SLOT;
-    }
-    pack_tile_publish_bam_result( ctx, &res );
+    pack_tile_finish_evicted_bam_work( ctx, &item, by_pack );
   }
   FD_TEST( ctx->bam_work_cnt==dst );
+}
+
+/* Reclaim one slot-deferred BAM batch when pack or bam_work is full so
+   dead deferred batches cannot starve fresh work until slot end. */
+static int
+pack_tile_evict_deferred_bam_work( fd_pack_ctx_t * ctx ) {
+  fd_ed25519_sig_t sig0;
+  uint             seq_id        = 0U;
+  ushort           scheduler_gen = 0U;
+  ulong deleted = fd_pack_pop_deferred_bam_bundle( ctx->pack, &sig0, &seq_id, &scheduler_gen );
+  if( FD_LIKELY( !deleted ) ) return 0;
+
+  FD_MCNT_INC( PACK, TXN_EVICTED, deleted );
+  ulong work_idx = pack_tile_bam_work_find( ctx, &sig0, NULL );
+  if( FD_UNLIKELY( work_idx>=ctx->bam_work_cnt ||
+                   ctx->bam_work[ work_idx ].seq_id!=seq_id ||
+                   ctx->bam_work[ work_idx ].scheduler_gen!=scheduler_gen ) ) {
+    pack_tile_evict_invalid_pending_bam_work( ctx, PACK_BAM_EVICT_PACK_EVICTED );
+    return 1;
+  }
+
+  pack_bam_work_t item = ctx->bam_work[ work_idx ];
+  pack_tile_bam_work_swap_remove( ctx, work_idx );
+  pack_tile_finish_evicted_bam_work( ctx, &item, 1 );
+  return 1;
 }
 
 /* Readiness belongs to this exact candidate, never to a traversal filter.
@@ -1076,6 +1108,9 @@ pack_tile_bam_batch_after_frag( fd_pack_ctx_t *     ctx,
   if( FD_UNLIKELY( pre_insert_duplicate_reject ) ) {
     fd_pack_insert_bundle_cancel( ctx->pack, ctx->current_bundle->bundle, ctx->current_bundle->txn_cnt );
   } else {
+    while( FD_UNLIKELY( fd_pack_bam_needs_room( ctx->pack, ctx->current_bundle->txn_cnt ) ) ) {
+      if( FD_LIKELY( !pack_tile_evict_deferred_bam_work( ctx ) ) ) break;
+    }
     ulong deleted;
     long insert_duration = -fd_tickcount();
     result = fd_pack_insert_bundle_fini( ctx->pack,
@@ -1113,6 +1148,9 @@ pack_tile_bam_batch_after_frag( fd_pack_ctx_t *     ctx,
                                          reject_txn_idx,
                                          result );
     return;
+  }
+  if( FD_UNLIKELY( ctx->bam_work_cnt>=ctx->bam_work_max ) ) {
+    pack_tile_evict_deferred_bam_work( ctx );
   }
   if( FD_UNLIKELY( !pack_tile_append_bam_work( ctx,
                                                bam_sig[ 0 ],

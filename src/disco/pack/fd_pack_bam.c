@@ -398,6 +398,47 @@ fd_pack_delete_bam_bundle( fd_pack_t *              pack,
   }
 }
 
+int
+fd_pack_bam_needs_room( fd_pack_t const * pack,
+                        ulong             txn_cnt ) {
+  return treap_ele_cnt( pack->pending_bundles ) + txn_cnt > pack->pack_depth / 2UL ||
+         pack->pending_txn_cnt                  + txn_cnt > pack->pack_depth;
+}
+
+ulong
+fd_pack_pop_deferred_bam_bundle( fd_pack_t *        pack,
+                                 fd_ed25519_sig_t * out_sig0,
+                                 uint *             out_seq_id,
+                                 ushort *           out_scheduler_gen ) {
+  fd_pack_ord_txn_t * pool       = pack->pool;
+  treap_rev_iter_t    iter       = treap_rev_iter_init( pack->pending_bundles, pool );
+  ulong               scanned    = 0UL;
+  /* Bound total work unconditionally: in BAM mode any deferred BAM
+     bundle sits within one leading initializer plus the lookahead window. */
+  ulong const         scan_limit = FD_PACK_BAM_LOOKAHEAD_TXN_MAX + FD_PACK_MAX_TXN_PER_BUNDLE;
+  while( !treap_rev_iter_done( iter ) ) {
+    fd_pack_ord_txn_t * cur = treap_rev_iter_ele( iter, pool );
+    if( FD_LIKELY( cur->skip==pack->compressed_slot_number &&
+                   cur->txn->source_tpu==FD_TXN_M_TPU_SOURCE_BAM &&
+                   !(cur->txn->flags & FD_TXN_P_FLAGS_INITIALIZER_BUNDLE) &&
+                   cur->txn_e->bam.batch_idx==0U ) ) {
+      fd_pack_invalidate_bundle_hint( pack );
+      fd_txn_t const * txn = TXN(cur->txn);
+      fd_memcpy( out_sig0, fd_txn_get_signatures( txn, cur->txn->payload ), sizeof(fd_ed25519_sig_t) );
+      *out_seq_id        = cur->txn_e->bam.seq_id;
+      *out_scheduler_gen = cur->txn_e->bam.scheduler_gen;
+      return delete_transaction( pack, cur, 1, 0 );
+    }
+    ulong bundle_idx = RC_TO_REL_BUNDLE_IDX( cur->rewards, cur->compute_est );
+    do {
+      iter = treap_rev_iter_next( iter, pool );
+      if( ++scanned>=scan_limit ) return 0UL;
+    } while( !treap_rev_iter_done( iter ) &&
+             RC_TO_REL_BUNDLE_IDX( pool[ iter ].rewards, pool[ iter ].compute_est )==bundle_idx );
+  }
+  return 0UL;
+}
+
 ulong
 fd_pack_delete_non_bam_bundles( fd_pack_t * pack ) {
   fd_pack_invalidate_bundle_hint( pack );
