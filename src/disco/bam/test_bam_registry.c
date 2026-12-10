@@ -358,13 +358,14 @@ test_rank_and_choose( void ) {
   reg->ranked_cnt = 1UL;
   FD_TEST( !fd_bam_registry_choose( reg, 1, 0, t+90000000002L, &out ) );
 
-  /* Healthy but delisted: move to the best ranked node, or hold the
-     live connection when nothing ranked. */
+  /* Delisted: a live session is kept.  Once it is down, the best ranked
+     node is dialed at once, or nothing when nothing ranked. */
   reg->dial_ip4 = FD_IP4_ADDR( 198, 51, 100, 9 );
-  FD_TEST( fd_bam_registry_choose( reg, 1, 0, t+93000000000L, &out ) );
+  FD_TEST( !fd_bam_registry_choose( reg, 1, 0, t+93000000000L, &out ) );
+  FD_TEST( fd_bam_registry_choose( reg, 0, 0, t+93000000001L, &out ) );
   FD_TEST( out.ip4==nodes[0].ip4 && out.grpc_port==nodes[0].grpc_port );
   reg->ranked_cnt = 0UL;
-  FD_TEST( !fd_bam_registry_choose( reg, 1, 0, t+93000000000L, &out ) );
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, t+93000000002L, &out ) );
 }
 
 static void

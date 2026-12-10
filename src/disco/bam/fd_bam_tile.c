@@ -459,7 +459,9 @@ fd_bam_tile_housekeeping( fd_bam_tile_t * ctx ) {
   long log_interval_ns = FD_BAM_DISCONNECTED_WARN_INTERVAL_NS;
   long log_next_ns     = ctx->last_bam_status_log_nanos + log_interval_ns;
   fd_plugin_bam_update_status_t status = fd_bam_client_status( ctx );
-  if( FD_UNLIKELY( !fd_bam_tile_waiting_for_leader_slot( ctx ) && (
+  /* Wait for the client step to log the change, so the interval runs
+     from the logged disconnect, not from the last connect. */
+  if( FD_UNLIKELY( !fd_bam_tile_waiting_for_leader_slot( ctx ) && status==ctx->bam_status_logged && (
     status == FD_PLUGIN_MSG_BAM_UPDATE_STATUS_DISCONNECTED ||
     status == FD_PLUGIN_MSG_BAM_UPDATE_STATUS_CONNECTING ) && now_ns > log_next_ns ) ) {
     FD_LOG_WARNING(( "No BAM node connection in the last %ld seconds", log_interval_ns/(long)1e9 ) );
@@ -959,7 +961,8 @@ fd_bam_tile_dial_node( fd_bam_tile_t *                ctx,
   fd_bam_client_reset( ctx );
   ctx->backoff_until = 0L;
   ctx->next_step_deadline = 0L;
-  if( ctx->ctrl ) fd_bam_tile_ctrl_update_current( ctx );
+  /* Only node: set-bam may be filling the request fields right now. */
+  if( ctx->ctrl ) fd_cstr_printf( ctx->ctrl->node, sizeof(ctx->ctrl->node), NULL, "%s:%hu", host, node->grpc_port );
   return 1;
 }
 

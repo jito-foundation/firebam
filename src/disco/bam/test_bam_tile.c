@@ -2811,6 +2811,26 @@ test_bam_scheduler_unavailable_reject_streak( fd_wksp_t * wksp ) {
   g_clock = saved_clock;
 }
 
+/* The disconnected warning waits until the client step logs the change,
+   so a reset right after a long session does not warn. */
+static void
+test_bam_disconnected_warning( fd_wksp_t * wksp ) {
+  test_bam_env_t env[1];
+  fd_bam_tile_t * state = test_bam_env_create( env, wksp );
+  fd_keyswitch_t keyswitch = { .state = FD_KEYSWITCH_STATE_COMPLETED };
+  state->keyswitch = &keyswitch;
+  FD_TEST( fd_bam_client_status( state )==FD_PLUGIN_MSG_BAM_UPDATE_STATUS_DISCONNECTED );
+  FD_TEST( !fd_bam_tile_waiting_for_leader_slot( state ) );
+  state->bam_status_logged         = FD_PLUGIN_MSG_BAM_UPDATE_STATUS_CONNECTED_HEALTHY;
+  state->last_bam_status_log_nanos = 0L;
+  fd_bam_tile_housekeeping( state );
+  FD_TEST( !state->last_bam_status_log_nanos );
+  state->bam_status_logged = FD_PLUGIN_MSG_BAM_UPDATE_STATUS_DISCONNECTED;
+  fd_bam_tile_housekeeping( state );
+  FD_TEST( state->last_bam_status_log_nanos );
+  test_bam_env_destroy( env );
+}
+
 /* Opens a scheduler stream on a fresh connection and delivers its
    response headers. */
 static void
@@ -5303,10 +5323,18 @@ test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   FD_TEST( ctx->registry.on && !ctx->server_fqdn_len );
   FD_TEST( !strcmp( ctrl.url, reg_url ) && !ctrl.sni[0] && !strcmp( ctrl.node, "(none)" ) );
 
-  /* A pick shows as the node; the URL stays the registry's. */
+  /* A pick shows as the node and leaves the request fields alone, since
+     set-bam may be filling them. */
+  ctrl.state  = FD_BAM_CTRL_STATE_LOCKED;
+  ctrl.enable = 0U;
+  fd_cstr_ncpy( ctrl.url, direct, sizeof(ctrl.url) );
   fd_bam_registry_node_t node = { .ip4 = FD_IP4_ADDR( 203, 0, 113, 7 ), .grpc_port = 50056 };
   FD_TEST( fd_bam_tile_dial_node( ctx, &node ) );
-  FD_TEST( !strcmp( ctrl.url, reg_url ) && !ctrl.sni[0] && !strcmp( ctrl.node, "203.0.113.7:50056" ) );
+  FD_TEST( ctrl.state==FD_BAM_CTRL_STATE_LOCKED && !ctrl.enable && !strcmp( ctrl.url, direct ) && !ctrl.sni[0] );
+  FD_TEST( !strcmp( ctrl.node, "203.0.113.7:50056" ) );
+  ctrl.state  = ok;
+  ctrl.enable = 1U;
+  fd_cstr_ncpy( ctrl.url, reg_url, sizeof(ctrl.url) );
 
   fd_cstr_ncpy( ctrl.sni, "x.example", sizeof(ctrl.sni) );
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_SNI, 1U, NULL )==err );
@@ -7101,6 +7129,7 @@ main( int     argc,
   test_bam_reconnect_backoff_once_per_failure( wksp );
   test_bam_scheduler_not_scheduled_reject_streak( wksp );
   test_bam_scheduler_unavailable_reject_streak( wksp );
+  test_bam_disconnected_warning( wksp );
   test_bam_scheduler_results_wait_for_acceptance( wksp );
   test_bam_ownership_generation_retirement_waits_for_pack( wksp );
 
