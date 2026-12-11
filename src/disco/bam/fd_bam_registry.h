@@ -42,10 +42,8 @@
 #define FD_BAM_REGISTRY_POLL_NS           ((long)1e9)
 #define FD_BAM_REGISTRY_WARN_INTERVAL_NS  ((long)60e9)
 
-/* A healthy session is left alone this many slots either side of our
-   next leader slot: no fetch, probe, or node switch.  A switch needs
-   about 2 s for the new node's first heartbeat, so this leaves it ~2 s
-   to spare before the window. */
+/* While healthy, fetches and probes wait this many slots either side
+   of our next leader slot, keeping their TLS work out of the window. */
 #define FD_BAM_REGISTRY_LEADER_GUARD_SLOTS (10UL)
 
 struct fd_bam_registry_node {
@@ -98,7 +96,6 @@ typedef struct fd_bam_registry_warn fd_bam_registry_warn_t;
 
 struct fd_bam_registry {
   uchar  on;
-  uchar  cert_verify_cfg; /* tiles.bam.tls_cert_verify; kept for direct URLs */
   uchar  have_dial;
   uchar  paused;   /* BAM disabled */
   uchar  ssl;
@@ -256,8 +253,7 @@ fd_bam_registry_take_url( fd_bam_tile_t *  ctx,
                           char *           err,
                           ulong            err_sz );
 
-/* fd_bam_registry_disable drops registry mode and closes its socket.
-   When cert_verify_cfg is off, the main client stops verifying too. */
+/* fd_bam_registry_disable drops registry mode and closes its socket. */
 
 void
 fd_bam_registry_disable( fd_bam_tile_t * ctx );
@@ -276,16 +272,14 @@ fd_bam_registry_step( fd_bam_tile_t * ctx,
                       long *          deadline );
 
 /* fd_bam_registry_on_fetch replaces the cached list when any node
-   differs, region included, and drops the ranking.  live is non-zero
-   when the session is CONNECTED_HEALTHY.  Returns 1 if the list
-   changed. */
+   differs, region included, and drops the ranking.  Returns 1 if the
+   list changed. */
 
 int
 fd_bam_registry_on_fetch( fd_bam_registry_t *            reg,
                           fd_bam_registry_node_t const * nodes,
                           ulong                          cnt,
                           long                           now,
-                          int                            live,
                           fd_rng_t *                     rng );
 
 /* fd_bam_registry_finish_round sorts by RTT and drops nodes slower
@@ -308,11 +302,13 @@ fd_bam_registry_near_leader( ulong next_leader_slot,
 }
 
 /* fd_bam_registry_choose returns 1 if the caller should dial *out.
-   The dialed node is replaced once it has been down CONNECT_GRACE,
-   not counting time while hold is set (the leader-schedule wait keeps
-   the client from dialing).  Wrapping the cursor clears the ranking
-   but keeps the stall clock, so the next ranking publishes its best
-   node at once. */
+   A live session is kept even after its node leaves the list.  A down
+   node is replaced at once if it left the list, else once it has been
+   down CONNECT_GRACE.  hold (no leader slot known this epoch, so every
+   node would refuse us) restarts that clock and, without a live session,
+   moves the pick to the best ranked node.  Wrapping the cursor
+   clears the ranking but keeps the stall clock, so the next ranking
+   publishes its best node at once. */
 
 int
 fd_bam_registry_choose( fd_bam_registry_t *      reg,

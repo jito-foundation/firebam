@@ -105,16 +105,11 @@ reg_log( fd_bam_registry_warn_t * w,
 static void
 reg_schedule( fd_bam_registry_t * reg,
               long                now,
-              int                 live,
               fd_rng_t *          rng ) {
   long const half = FD_BAM_REGISTRY_RESYNC_LIVE_NS/2;
   long jitter = half;
   if( rng ) jitter += (long)fd_rng_ulong_roll( rng, (ulong)half+1UL );
   reg->resync_at = now+jitter;
-  if( !live ) {
-    long stalled = now+FD_BAM_REGISTRY_RESYNC_STALLED_NS;
-    if( stalled<reg->resync_at ) reg->resync_at = stalled;
-  }
 }
 
 int
@@ -254,7 +249,6 @@ fd_bam_registry_on_fetch( fd_bam_registry_t *            reg,
                           fd_bam_registry_node_t const * nodes,
                           ulong                          cnt,
                           long                           now,
-                          int                            live,
                           fd_rng_t *                     rng ) {
   int changed = !reg_nodes_match( reg, nodes, cnt );
   if( changed ) {
@@ -264,7 +258,7 @@ fd_bam_registry_on_fetch( fd_bam_registry_t *            reg,
     reg->cursor     = 0UL;
     reg->probe_at   = now;
   }
-  reg_schedule( reg, now, live, rng );
+  reg_schedule( reg, now, rng );
   return changed;
 }
 
@@ -291,10 +285,15 @@ fd_bam_registry_choose( fd_bam_registry_t *      reg,
                         int                      hold,
                         long                     now,
                         fd_bam_registry_node_t * out ) {
-  if( live ) reg->stalled_ns = 0L;
-  else if( !hold ) reg->stalled_ns += fd_long_max( now-reg->stalled_at, 0L );
+  if( live || hold ) reg->stalled_ns = 0L;
+  else reg->stalled_ns += fd_long_max( now-reg->stalled_at, 0L );
   reg->stalled_at = now;
   int stuck = !live && reg->stalled_ns>=FD_BAM_REGISTRY_CONNECT_GRACE_NS;
+  /* Like jito-solana, a validator no node admits starts over from the
+     best node, so one that failed over does not return to its failover
+     node once it is back on the leader schedule. */
+  int restart = hold && !live;
+  if( restart ) reg->cursor = 0UL;
 
   int on_pick = 0;
   if( reg->have_dial && reg->cursor<reg->ranked_cnt ) {
@@ -309,16 +308,14 @@ fd_bam_registry_choose( fd_bam_registry_t *      reg,
     }
   }
 
-  int in_list = 0;
-  if( reg->have_dial ) {
-    for( ulong i=0UL; i<reg->node_cnt; i++ ) {
-      if( reg->nodes[ i ].ip4==reg->dial_ip4 && reg->nodes[ i ].grpc_port==reg->dial_port ) {
-        in_list = 1;
-        break;
-      }
-    }
-  }
-  if( (stuck || !reg->have_dial || !in_list) && reg->cursor<reg->ranked_cnt ) {
+  /* Like jito's needs_pick, a live session is kept after its node leaves
+     the list and replaced at once when it ends.  Switching while live
+     would drop a working session, and near our leader slots the new node
+     refuses the dial. */
+  int keep = live;
+  for( ulong i=0UL; !keep && reg->have_dial && i<reg->node_cnt; i++ )
+    keep = reg->nodes[ i ].ip4==reg->dial_ip4 && reg->nodes[ i ].grpc_port==reg->dial_port;
+  if( (stuck || !reg->have_dial || !keep || (restart && !on_pick)) && reg->cursor<reg->ranked_cnt ) {
     *out = reg->ranked[ reg->cursor ].node;
     return 1;
   }
@@ -334,7 +331,6 @@ fd_bam_registry_disable( fd_bam_tile_t * ctx ) {
   reg->node_cnt   = 0UL;
   reg->ranked_cnt = 0UL;
   reg->have_dial  = 0;
-  if( !reg->cert_verify_cfg ) ctx->tls->ca_store = NULL;
 }
 
 int
@@ -386,7 +382,6 @@ fd_bam_registry_take_url( fd_bam_tile_t *  ctx,
   }
   fd_cstr_ncpy( reg->url, raw, sizeof(reg->url) );
   reg->on = 1;
-  ctx->tls->ca_store = ctx->ca_store;
   return 1;
 }
 
@@ -668,7 +663,7 @@ reg_fetch_done( fd_bam_tile_t * ctx,
     ulong cnt = 0UL;
     int rc = fd_bam_registry_parse( reg->body, body_len, reg->parsed, FD_BAM_REGISTRY_NODE_CAP, &cnt );
     if( !rc ) {
-      if( fd_bam_registry_on_fetch( reg, reg->parsed, cnt, now, reg_live( ctx ), ctx->rng ) ) {
+      if( fd_bam_registry_on_fetch( reg, reg->parsed, cnt, now, ctx->rng ) ) {
         FD_LOG_NOTICE(( "BAM registry %s lists %lu nodes", reg->url, cnt ));
       }
       reg->fetch_cnt[ REG_FETCH_ACCEPTED ]++;
@@ -678,7 +673,7 @@ reg_fetch_done( fd_bam_tile_t * ctx,
     result = rc==-2 ? REG_FETCH_EMPTY_LIST : REG_FETCH_JSON;
   }
   reg->fetch_cnt[ result ]++;
-  reg_schedule( reg, now, reg_live( ctx ), ctx->rng );
+  reg_schedule( reg, now, ctx->rng );
   static char const * const why[ FD_METRICS_ENUM_BAM_REGISTRY_FETCH_RESULT_CNT ] = {
     [ REG_FETCH_RESOLVE       ] = "DNS lookup failed",
     [ REG_FETCH_CONNECT       ] = "TCP connect failed",
@@ -1293,7 +1288,11 @@ reg_idle( fd_bam_tile_t * ctx,
     *deadline = now+FD_BAM_REGISTRY_POLL_NS;
     return;
   }
-  if( !live ) reg->resync_at = fd_long_min( reg->resync_at, now+FD_BAM_REGISTRY_RESYNC_STALLED_NS );
+  /* Every node refuses an identity with no leader slot this epoch, e.g.
+     a hot spare.  While we know of none, the client's leader schedule
+     rechecks are no stall: they neither fail over nor refetch every 2 s. */
+  int hold = ctx->replay_in_idx!=ULONG_MAX && !fd_bam_tile_leader_slot_known( ctx );
+  if( !live && !hold ) reg->resync_at = fd_long_min( reg->resync_at, now+FD_BAM_REGISTRY_RESYNC_STALLED_NS );
   if( now>=reg->resync_at && now>=reg->fetch_after ) {
     reg_start_fetch( ctx );
     *charge_busy = 1;
@@ -1306,9 +1305,6 @@ reg_idle( fd_bam_tile_t * ctx,
     *deadline = now;
     return;
   }
-  /* The leader-schedule wait holds the dial, which is no fault of the
-     node, so it does not count toward CONNECT_GRACE. */
-  int hold = fd_bam_tile_waiting_for_leader_slot( ctx );
   fd_bam_registry_node_t node;
   if( fd_bam_registry_choose( reg, live, hold, now, &node ) && fd_bam_tile_dial_node( ctx, &node ) ) {
     reg->stalled_ns  = 0L;

@@ -23,7 +23,6 @@ struct fd_config_bam {
     char  url[ FD_URL_MAX ];
     char  tls_domain_name[ FD_SNI_BUF_MAX ];
     ulong keepalive_interval_millis;
-    int   tls_cert_verify;
   } tiles;
 };
 

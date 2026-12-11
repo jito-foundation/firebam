@@ -12,7 +12,7 @@
    or knowingly skipped) before the constant is bumped.  String keys of
    the user's own file are separately forced through the classification
    lists below. */
-FD_STATIC_ASSERT( sizeof(fd_config_t)==24469280UL, update_fd_config_to_json_for_the_layout_change );
+FD_STATIC_ASSERT( sizeof(fd_config_t)==24469272UL, update_fd_config_to_json_for_the_layout_change );
 
 #define REDACTED "[redacted]"
 
@@ -613,7 +613,6 @@ fd_config_to_json( fd_config_t const * config,
       jw_url  ( &w, "url",                       config->bam.tiles.url );
       jw_str  ( &w, "tls_domain_name",           config->bam.tiles.tls_domain_name );
       jw_ulong( &w, "keepalive_interval_millis", config->bam.tiles.keepalive_interval_millis );
-      jw_bool ( &w, "tls_cert_verify",           config->bam.tiles.tls_cert_verify );
     jw_obj_close( &w );
     jw_obj_open( &w, "pack" );
       jw_ulong( &w, "max_pending_transactions", config->tiles.pack.max_pending_transactions );

@@ -5218,8 +5218,16 @@ test_bam_ctrl_updates_url_and_sni( fd_wksp_t * wksp ) {
   ulong dropped_before = ctx->metrics.feedback_results_dropped_cnt;
   ctx->bam_stream_reject_hash = 1UL;
 
+  /* The reset ends a session logged healthy long ago.  The disconnected
+     warning waits until the client step logs the change. */
+  ctx->bam_status_logged         = FD_PLUGIN_MSG_BAM_UPDATE_STATUS_CONNECTED_HEALTHY;
+  ctx->last_bam_status_log_nanos = 0L;
   fd_cstr_ncpy( ctrl.sni, "custom.sni.invalid", sizeof( ctrl.sni ) );
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL | FD_BAM_CTRL_CMD_SNI, 1U, "http://new.example.com:8899" )==FD_BAM_CTRL_STATE_SUCCESS );
+  FD_TEST( fd_bam_client_status( ctx )==FD_PLUGIN_MSG_BAM_UPDATE_STATUS_DISCONNECTED && !ctx->last_bam_status_log_nanos );
+  ctx->bam_status_logged = FD_PLUGIN_MSG_BAM_UPDATE_STATUS_DISCONNECTED;
+  fd_bam_tile_housekeeping( ctx );
+  FD_TEST( ctx->last_bam_status_log_nanos );
   FD_TEST( ctrl.enable == 1U );
   FD_TEST( !strcmp( ctrl.url, "http://new.example.com:8899" ) );
   FD_TEST( !strcmp( ctrl.sni, "custom.sni.invalid" ) );
@@ -5246,6 +5254,7 @@ test_bam_ctrl_defaults_bam_ports( fd_wksp_t * wksp ) {
   fd_bam_ctrl_t ctrl;
   setup_ctrl_defaults( ctx, &ctrl );
 
+  ctx->ca_store->cnt = 1UL; /* https needs the system CA bundle */
   uchar const ok  = FD_BAM_CTRL_STATE_SUCCESS;
   uchar const err = FD_BAM_CTRL_STATE_ERROR;
   struct {
@@ -5276,9 +5285,9 @@ test_bam_ctrl_defaults_bam_ports( fd_wksp_t * wksp ) {
   test_bam_env_destroy( env );
 }
 
-/* A registry URL needs the system CA bundle, reports itself and the
-   node it picked, and refuses --sni.  A direct URL that fails
-   validation leaves registry mode on. */
+/* A registry or https URL needs the system CA bundle.  A registry URL
+   reports itself and the node it picked, and refuses --sni.  A direct
+   URL that fails validation leaves registry mode on. */
 static void
 test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   test_bam_env_t env[1];
@@ -5290,9 +5299,15 @@ test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   char const * direct  = "http://testnet.bam.jito.wtf:50055";
   char const * reg_url = "https://registry.example/v1/nodes";
 
+  /* Startup TLS setup always verifies the BAM node. */
+  fd_bam_test_init_tls( ctx );
+  FD_TEST( ctx->tls->ca_store==ctx->ca_store );
+
   ctx->ca_store->cnt = 0UL;
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, reg_url )==err );
   FD_TEST( strstr( ctrl.error, "CA certificate bundle" ) && !ctx->registry.on && !strcmp( ctrl.url, direct ) );
+  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, "https://203.0.113.7:50056" )==err );
+  FD_TEST( strstr( ctrl.error, "CA certificate bundle" ) && !strcmp( ctrl.url, direct ) );
   ctx->ca_store->cnt = 1UL;
 
   fd_cstr_ncpy( ctrl.sni, "x.example", sizeof(ctrl.sni) );
@@ -5303,10 +5318,13 @@ test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   FD_TEST( ctx->registry.on && !ctx->server_fqdn_len );
   FD_TEST( !strcmp( ctrl.url, reg_url ) && !ctrl.sni[0] && !strcmp( ctrl.node, "(none)" ) );
 
-  /* A pick shows as the node; the URL stays the registry's. */
+  /* A pick shows as the node and leaves the request fields alone, since
+     set-bam may be filling them. */
+  fd_cstr_ncpy( ctrl.url, direct, sizeof(ctrl.url) );
   fd_bam_registry_node_t node = { .ip4 = FD_IP4_ADDR( 203, 0, 113, 7 ), .grpc_port = 50056 };
   FD_TEST( fd_bam_tile_dial_node( ctx, &node ) );
-  FD_TEST( !strcmp( ctrl.url, reg_url ) && !ctrl.sni[0] && !strcmp( ctrl.node, "203.0.113.7:50056" ) );
+  FD_TEST( !strcmp( ctrl.url, direct ) && !ctrl.sni[0] && !strcmp( ctrl.node, "203.0.113.7:50056" ) );
+  fd_cstr_ncpy( ctrl.url, reg_url, sizeof(ctrl.url) );
 
   fd_cstr_ncpy( ctrl.sni, "x.example", sizeof(ctrl.sni) );
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_SNI, 1U, NULL )==err );
@@ -5321,6 +5339,56 @@ test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, "https://bam.example.com:9443" )==ok );
   FD_TEST( !ctx->registry.on && !ctrl.node[0] && !strcmp( ctrl.url, "https://bam.example.com:9443" ) );
   test_bam_check_endpoint( ctx, "bam.example.com", "bam.example.com", 9443U, 1U );
+
+  test_bam_env_destroy( env );
+}
+
+/* Every node refuses an identity with no leader slot this epoch, e.g. a
+   hot spare, so its leader schedule recheck dials neither fail over nor
+   refetch the registry every 2 s. */
+static void
+test_bam_registry_unscheduled( fd_wksp_t * wksp ) {
+  test_bam_env_t env[1];
+  fd_bam_tile_t * ctx = test_bam_env_create( env, wksp );
+  fd_bam_ctrl_t ctrl;
+  setup_ctrl_defaults( ctx, &ctrl );
+  ctx->ca_store->cnt = 1UL;
+  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, "https://registry.example/v1/nodes" )==FD_BAM_CTRL_STATE_SUCCESS );
+  fd_bam_registry_t * reg = &ctx->registry;
+  fd_bam_registry_node_t nodes[2] = {
+    { .ip4 = FD_IP4_ADDR( 203, 0, 113, 7 ), .grpc_port = 50056 },
+    { .ip4 = FD_IP4_ADDR( 203, 0, 113, 8 ), .grpc_port = 50056 }
+  };
+  fd_bam_registry_on_fetch( reg, nodes, 2UL, fd_bam_now(), ctx->rng );
+  for( ulong i=0UL; i<2UL; i++ ) {
+    reg->ranked[ i ].node   = nodes[ i ];
+    reg->ranked[ i ].rtt_us = 1UL+i;
+  }
+  reg->ranked_cnt = 2UL;
+  FD_TEST( fd_bam_tile_dial_node( ctx, &nodes[0] ) );
+  long const resync = reg->resync_at;
+
+  ctx->replay_in_idx    = 0UL;
+  ctx->next_leader_slot = ULONG_MAX;
+  ctx->epoch_slot_cnt   = 0UL;
+  ctx->tcp_sock         = socket( AF_INET, SOCK_STREAM, 0 ); /* a leader schedule recheck dial */
+  FD_TEST( ctx->tcp_sock>=0 );
+  int  busy = 0;
+  long dl   = 0L;
+  reg->stalled_ns = FD_BAM_REGISTRY_CONNECT_GRACE_NS-1L;
+  reg->stalled_at = fd_bam_now()-(long)1e9;
+  fd_bam_registry_step( ctx, &busy, &dl );
+  FD_TEST( !reg->stalled_ns );
+  FD_TEST( !reg->cursor && reg->dial_ip4==nodes[0].ip4 && ctx->tcp_sock>=0 );
+  FD_TEST( reg->resync_at==resync );
+
+  /* Scheduled, the same dial is a stall. */
+  ctx->next_leader_slot = 1000UL;
+  reg->stalled_ns = FD_BAM_REGISTRY_CONNECT_GRACE_NS-1L;
+  reg->stalled_at = fd_bam_now()-(long)1e9;
+  fd_bam_registry_step( ctx, &busy, &dl );
+  FD_TEST( reg->cursor==1UL && reg->dial_ip4==nodes[1].ip4 );
+  FD_TEST( reg->resync_at<=fd_bam_now()+FD_BAM_REGISTRY_RESYNC_STALLED_NS );
 
   test_bam_env_destroy( env );
 }
@@ -7132,6 +7200,7 @@ main( int     argc,
   test_bam_ctrl_updates_url_and_sni( wksp );
   test_bam_ctrl_defaults_bam_ports( wksp );
   test_bam_ctrl_registry( wksp );
+  test_bam_registry_unscheduled( wksp );
   test_bam_ctrl_toggle_enable_updates_runtime_state( wksp );
   test_bam_ctrl_enable_from_dormant_then_set_url( wksp );
 

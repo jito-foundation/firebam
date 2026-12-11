@@ -145,6 +145,5 @@ topo_bam_configure_tile( fd_topo_tile_t *    tile,
   fd_cstr_ncpy( tile->bam.key_log_path, config->bam.development.ssl_key_log_file, sizeof(tile->bam.key_log_path) );
   tile->bam.buf_sz = config->bam.development.buffer_size_kib<<10;
   tile->bam.keepalive_interval_nanos = config->bam.tiles.keepalive_interval_millis * (ulong)1e6;
-  tile->bam.tls_cert_verify = !!config->bam.tiles.tls_cert_verify;
   tile->bam.dump_bam_mode = BAM_DUMP_MODE( config );
 }

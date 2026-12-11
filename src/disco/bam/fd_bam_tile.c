@@ -459,7 +459,9 @@ fd_bam_tile_housekeeping( fd_bam_tile_t * ctx ) {
   long log_interval_ns = FD_BAM_DISCONNECTED_WARN_INTERVAL_NS;
   long log_next_ns     = ctx->last_bam_status_log_nanos + log_interval_ns;
   fd_plugin_bam_update_status_t status = fd_bam_client_status( ctx );
-  if( FD_UNLIKELY( !fd_bam_tile_waiting_for_leader_slot( ctx ) && (
+  /* Wait for the client step to log the change, so the interval runs
+     from the logged disconnect, not from the last connect. */
+  if( FD_UNLIKELY( !fd_bam_tile_waiting_for_leader_slot( ctx ) && status==ctx->bam_status_logged && (
     status == FD_PLUGIN_MSG_BAM_UPDATE_STATUS_DISCONNECTED ||
     status == FD_PLUGIN_MSG_BAM_UPDATE_STATUS_CONNECTING ) && now_ns > log_next_ns ) ) {
     FD_LOG_WARNING(( "No BAM node connection in the last %ld seconds", log_interval_ns/(long)1e9 ) );
@@ -959,7 +961,8 @@ fd_bam_tile_dial_node( fd_bam_tile_t *                ctx,
   fd_bam_client_reset( ctx );
   ctx->backoff_until = 0L;
   ctx->next_step_deadline = 0L;
-  if( ctx->ctrl ) fd_bam_tile_ctrl_update_current( ctx );
+  /* Only node: set-bam may be filling the request fields right now. */
+  if( ctx->ctrl ) fd_cstr_printf( ctx->ctrl->node, sizeof(ctx->ctrl->node), NULL, "%s:%hu", host, node->grpc_port );
   return 1;
 }
 
@@ -967,6 +970,21 @@ static void
 fd_bam_tile_clear_endpoint( fd_bam_tile_t * ctx ) {
   fd_bam_tile_clear_dial( ctx );
   ctx->enabled = 0U;
+}
+
+/* fd_bam_tile_check_tls checks a direct URL before it is used.  BAM
+   node certificates are always verified, so an https URL fails if the
+   system CA bundle was not found. */
+static int
+fd_bam_tile_check_tls( fd_bam_tile_t * ctx,
+                       int             is_ssl,
+                       char *          err,
+                       ulong           err_sz ) {
+  if( FD_UNLIKELY( is_ssl && !ctx->ca_store->cnt ) ) {
+    fd_cstr_printf( err, err_sz, NULL, "BAM https URL needs the system CA certificate bundle, which was not found" );
+    return -1;
+  }
+  return 0;
 }
 
 static char
@@ -1056,6 +1074,7 @@ fd_bam_tile_apply_ctrl_request( fd_bam_tile_t * ctx,
       return -1;
     }
     if( command & FD_BAM_CTRL_CMD_URL ) {
+      if( FD_UNLIKELY( fd_bam_tile_check_tls( ctx, new_ssl, err, err_sz ) ) ) return -1;
       /* Leave registry mode only once the direct URL is known good. */
       if( ctx->registry.on ) fd_bam_registry_disable( ctx );
       fd_cstr_ncpy( ctx->server_fqdn, new_host, sizeof( ctx->server_fqdn ) );
@@ -1137,6 +1156,9 @@ fd_bam_tile_parse_endpoint( fd_bam_tile_t *        ctx,
     fd_bam_tile_ctrl_update_current( ctx );
     return;
   }
+  char err[ FD_BAM_CTRL_ERR_MAX ];
+  if( FD_UNLIKELY( fd_bam_tile_check_tls( ctx, is_ssl, err, sizeof(err) ) ) )
+    FD_LOG_ERR(( "%s.  Install the system CA certificates, or use an http URL.", err ));
   fd_cstr_fini( fd_cstr_append_text( fd_cstr_init( ctx->server_fqdn ), url->host, url->host_len ) );
   ctx->server_fqdn_len = (ushort)url->host_len;
 
@@ -1203,8 +1225,7 @@ fd_bam_tls_keylog( void const * handshake,
 }
 
 static void
-fd_bam_tile_init_tls( fd_bam_tile_t * ctx,
-                      fd_topo_tile_t const * tile ) {
+fd_bam_tile_init_tls( fd_bam_tile_t * ctx ) {
   fd_tls_t * tls = fd_tls_join( fd_tls_new( ctx->tls ) );
   uchar rng_key[ FD_CHACHA_KEY_SZ ];
   if( FD_UNLIKELY( !fd_rng_secure( rng_key, sizeof(rng_key) ) ) ) FD_LOG_CRIT(( "fd_rng_secure failed" ));
@@ -1217,12 +1238,10 @@ fd_bam_tile_init_tls( fd_bam_tile_t * ctx,
   tls->alpn_sz = sizeof(alpn);
 
   /* BAM's URL may switch to HTTPS or to a registry after sandbox
-     entry, so load the system bundle even when unverified.  A registry
-     URL needs it (see fd_bam_registry_take_url). */
-  if( FD_UNLIKELY( fd_x509_ca_store_load_system( ctx->ca_store )<0L && tile->bam.tls_cert_verify ) )
-    FD_LOG_ERR(( "No system CA certificate bundle found for BAM TLS verification" ));
-  ctx->registry.cert_verify_cfg = !!tile->bam.tls_cert_verify;
-  if( FD_UNLIKELY( tile->bam.tls_cert_verify ) ) tls->ca_store = ctx->ca_store;
+     entry, so load the system bundle for any URL.  An HTTPS or registry
+     URL needs it (fd_bam_tile_check_tls, fd_bam_registry_take_url). */
+  fd_x509_ca_store_load_system( ctx->ca_store );
+  tls->ca_store = ctx->ca_store;
 
   fd_tls_t * reg_tls = fd_tls_join( fd_tls_new( ctx->registry.tls ) );
   uchar reg_key[ FD_CHACHA_KEY_SZ ];
@@ -1230,6 +1249,11 @@ fd_bam_tile_init_tls( fd_bam_tile_t * ctx,
   fd_chacha_rng_init( ctx->registry.rng, reg_key, FD_CHACHA_RNG_ALGO_CHACHA8 );
   fd_memzero_explicit( reg_key, sizeof(reg_key) );
   reg_tls->rng = ctx->registry.rng;
+}
+
+void
+fd_bam_test_init_tls( fd_bam_tile_t * ctx ) {
+  fd_bam_tile_init_tls( ctx );
 }
 
 /* bam_topo_prop_obj returns the topology object named by the topo
@@ -1278,7 +1302,7 @@ privileged_init( fd_topo_t const *      topo,
     FD_LOG_ERR(( "open(%s) failed (%i-%s)", tile->bam.key_log_path, errno, fd_io_strerror( errno ) ));
 
   /* Load trust roots before sandbox entry; set-bam can enable HTTPS later. */
-  fd_bam_tile_init_tls( ctx, tile );
+  fd_bam_tile_init_tls( ctx );
 
   if( FD_UNLIKELY( !fd_netdb_open_fds( ctx->netdb_fds ) ) ) FD_LOG_ERR(( "fd_netdb_open_fds failed" ));
 

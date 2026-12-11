@@ -278,12 +278,12 @@ test_rank_and_choose( void ) {
   nodes[0].ip4 = 1U; nodes[0].grpc_port = 50056; strcpy( nodes[0].region, "a" );
   nodes[1].ip4 = 2U; nodes[1].grpc_port = 50056; strcpy( nodes[1].region, "b" );
   long now = 100000000000L;
-  fd_bam_registry_on_fetch( reg, nodes, 2UL, now, 0, rng );
+  fd_bam_registry_on_fetch( reg, nodes, 2UL, now, rng );
   FD_TEST( reg->node_cnt==2UL );
-  FD_TEST( reg->resync_at==now+FD_BAM_REGISTRY_RESYNC_STALLED_NS );
+  FD_TEST( reg->resync_at>=now+FD_BAM_REGISTRY_RESYNC_LIVE_NS/2 && reg->resync_at<=now+FD_BAM_REGISTRY_RESYNC_LIVE_NS );
   FD_TEST( reg->probe_at==now );
 
-  fd_bam_registry_on_fetch( reg, nodes, 2UL, now+3000000000L, 1, rng );
+  fd_bam_registry_on_fetch( reg, nodes, 2UL, now+3000000000L, rng );
   FD_TEST( reg->probe_at==now ); /* unchanged list keeps the ranking clock */
   FD_TEST( reg->resync_at>=now+3000000000L+FD_BAM_REGISTRY_RESYNC_LIVE_NS/2 );
   FD_TEST( reg->resync_at<=now+3000000000L+FD_BAM_REGISTRY_RESYNC_LIVE_NS );
@@ -294,13 +294,13 @@ test_rank_and_choose( void ) {
   FD_TEST( !parse( "{\"nodes\":[{\"ip\":\"2.0.0.0\",\"grpc_port\":50056,\"region\":\"\\u0062\"},"
                                "{\"ip\":\"1.0.0.0\",\"grpc_port\":50056,\"region\":\"\\u0061\"}]}", parsed, &parsed_cnt ) );
   FD_TEST( parsed_cnt==2UL );
-  FD_TEST( !fd_bam_registry_on_fetch( reg, parsed, parsed_cnt, now+3000000000L, 1, rng ) );
+  FD_TEST( !fd_bam_registry_on_fetch( reg, parsed, parsed_cnt, now+3000000000L, rng ) );
   FD_TEST( reg->probe_at==now );
 
   /* jito compares whole ServedNodes, so a region change re-probes */
   reg->ranked_cnt = 1UL;
   nodes[0].region[0] = 'z';
-  fd_bam_registry_on_fetch( reg, nodes, 2UL, now+3000000000L, 1, rng );
+  fd_bam_registry_on_fetch( reg, nodes, 2UL, now+3000000000L, rng );
   FD_TEST( reg->ranked_cnt==0UL );
   FD_TEST( reg->probe_at==now+3000000000L );
   FD_TEST( reg->nodes[0].region[0]=='z' );
@@ -345,26 +345,52 @@ test_rank_and_choose( void ) {
   FD_TEST( !fd_bam_registry_choose( reg, 1, 0, now+2000000000L, &out ) );
   FD_TEST( !reg->stalled_ns );
 
-  /* The leader-schedule wait does not count toward the grace period;
-     dialing time does. */
+  /* Every node refuses us without a leader slot this epoch, so hold
+     restarts the clock, even past the grace period on the only ranked
+     node, which would otherwise re-probe every PROBE_COOLDOWN. */
   long t = now+2000000000L;
-  FD_TEST( !fd_bam_registry_choose( reg, 0, 1, t+30000000000L, &out ) );
-  FD_TEST( !reg->stalled_ns );
-  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, t+30000000000L+FD_BAM_REGISTRY_CONNECT_GRACE_NS-1L, &out ) );
-  FD_TEST( !fd_bam_registry_choose( reg, 0, 1, t+90000000000L, &out ) );
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, t+FD_BAM_REGISTRY_CONNECT_GRACE_NS-1L, &out ) );
   FD_TEST( reg->stalled_ns==FD_BAM_REGISTRY_CONNECT_GRACE_NS-1L );
-  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, t+90000000001L, &out ) ); /* stuck, but already on the only ranked node */
+  reg->stalled_ns = FD_BAM_REGISTRY_CONNECT_GRACE_NS;
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 1, t+90000000000L, &out ) );
+  FD_TEST( !reg->stalled_ns && reg->ranked_cnt==1UL );
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, t+90000000001L+FD_BAM_REGISTRY_CONNECT_GRACE_NS, &out ) ); /* stuck, but already on the only ranked node */
   FD_TEST( !reg->ranked_cnt );
   reg->ranked_cnt = 1UL;
   FD_TEST( !fd_bam_registry_choose( reg, 1, 0, t+90000000002L, &out ) );
 
-  /* Healthy but delisted: move to the best ranked node, or hold the
-     live connection when nothing ranked. */
+  /* Delisted: a live session is kept.  Once it is down, the best ranked
+     node is dialed at once, or nothing when nothing ranked. */
   reg->dial_ip4 = FD_IP4_ADDR( 198, 51, 100, 9 );
-  FD_TEST( fd_bam_registry_choose( reg, 1, 0, t+93000000000L, &out ) );
+  FD_TEST( !fd_bam_registry_choose( reg, 1, 0, t+93000000000L, &out ) );
+  FD_TEST( fd_bam_registry_choose( reg, 0, 0, t+93000000001L, &out ) );
   FD_TEST( out.ip4==nodes[0].ip4 && out.grpc_port==nodes[0].grpc_port );
   reg->ranked_cnt = 0UL;
-  FD_TEST( !fd_bam_registry_choose( reg, 1, 0, t+93000000000L, &out ) );
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, t+93000000002L, &out ) );
+
+  /* Like jito-solana, a validator that fails over, leaves the leader
+     schedule and comes back starts over from the best node, but a live
+     session is kept until it ends. */
+  long u = t+100000000000L;
+  reg->ranked_cnt = 2UL;
+  reg->ranked[0].node = nodes[0];
+  reg->ranked[1].node = nodes[1];
+  reg->cursor     = 0UL;
+  reg->dial_ip4   = nodes[0].ip4;
+  reg->dial_port  = nodes[0].grpc_port;
+  reg->stalled_ns = 0L;
+  reg->stalled_at = u;
+  FD_TEST( fd_bam_registry_choose( reg, 0, 0, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS, &out ) ); /* stuck: fail over */
+  FD_TEST( reg->cursor==1UL && out.ip4==nodes[1].ip4 );
+  reg->dial_ip4 = nodes[1].ip4; /* the caller dials it */
+  FD_TEST( !fd_bam_registry_choose( reg, 1, 0, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS+1L, &out ) );
+  FD_TEST( !fd_bam_registry_choose( reg, 1, 1, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS+2L, &out ) ); /* unscheduled, still live */
+  FD_TEST( reg->cursor==1UL );
+  FD_TEST( fd_bam_registry_choose( reg, 0, 1, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS+3L, &out ) ); /* the node ended it */
+  FD_TEST( !reg->cursor && out.ip4==nodes[0].ip4 );
+  reg->dial_ip4 = nodes[0].ip4;
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 1, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS+4L, &out ) );
+  FD_TEST( !fd_bam_registry_choose( reg, 0, 0, u+FD_BAM_REGISTRY_CONNECT_GRACE_NS+5L, &out ) ); /* scheduled again */
 }
 
 static void
@@ -398,7 +424,6 @@ test_take_url( void ) {
   FD_TEST( ctx->registry.on && ctx->registry.ssl );
   FD_TEST( ctx->registry.port==443 );
   FD_TEST( ctx->registry.stalled_at && !ctx->registry.stalled_ns );
-  FD_TEST( ctx->tls->ca_store==ctx->ca_store );
 
   char const * reg_port = "https://registry.example:8443/v1/nodes";
   FD_TEST( fd_url_parse_cstr( url, reg_port, strlen( reg_port ), NULL ) );
@@ -411,7 +436,6 @@ test_take_url( void ) {
   FD_TEST( ctx->registry.on ); /* the caller leaves registry mode */
   fd_bam_registry_disable( ctx );
   FD_TEST( !ctx->registry.on );
-  FD_TEST( !ctx->tls->ca_store );
 }
 
 static int
@@ -1116,7 +1140,7 @@ test_probe_tls( int  mode,
   node->delay_ns = delay_ms*(long)1e6;
   nodes[0].ip4 = FD_IP4_ADDR( 127, 0, 0, 1 );
   take( ctx, "http://127.0.0.1:1/v1/nodes" );
-  fd_bam_registry_on_fetch( reg, nodes, 1UL, fd_bam_now(), 0, ctx->rng ); /* next fetch in 2 s */
+  fd_bam_registry_on_fetch( reg, nodes, 1UL, fd_bam_now(), ctx->rng );
 
   int  busy = 0;
   long dl   = 0L;
@@ -1198,7 +1222,7 @@ test_probe_round( int waker ) {
   close( lfd[0] ); /* refused */
 
   take( ctx, "http://127.0.0.1:1/v1/nodes" );
-  fd_bam_registry_on_fetch( reg, nodes, 2UL, fd_bam_now(), 0, ctx->rng ); /* next fetch in 2 s */
+  fd_bam_registry_on_fetch( reg, nodes, 2UL, fd_bam_now(), ctx->rng );
 
   int  busy = 0;
   long dl   = 0L;

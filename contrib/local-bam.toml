@@ -6,7 +6,6 @@ enabled = true
 url = "http://127.0.0.1:50055"
 tls_domain_name = ""
 keepalive_interval_millis = 5000
-tls_cert_verify = false
 
 [tiles.bundle]
 tip_distribution_program_addr = "4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7"
