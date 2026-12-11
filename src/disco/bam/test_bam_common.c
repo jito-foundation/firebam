@@ -48,6 +48,9 @@ fd_bam_test_check_credit( fd_bam_tile_t *     ctx,
                           int *               charge_busy,
                           int *               is_backpressured );
 
+extern void
+fd_bam_test_init_tls( fd_bam_tile_t * ctx );
+
 FD_IMPORT_BINARY( test_bam_sample_vote, "src/disco/pack/sample_vote.bin" );
 
 /* test_bam_pb_out_t writes protobuf test messages, malformed ones
