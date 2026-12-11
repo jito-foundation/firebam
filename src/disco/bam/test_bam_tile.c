@@ -3407,7 +3407,7 @@ test_bam_scheduler_stream_replays_only_retained_leader_state( fd_wksp_t * wksp )
     FD_TEST( state->bam_leader_pending == (uint)!!i );
     FD_TEST( fd_bam_client_step_reconnect( state, g_clock ) == !!i );
     FD_TEST( state->bam_leader_pending == 0U );
-    if( i ) test_bam_expect_leader_state( state, cases[ i ].slot, cases[ i ].tick, cases[ i ].cu );
+    if( i ) test_bam_expect_leader_state( state, cases[ i ].slot, cases[ i ].tick, fd_bam_slot_tail_remaining_us( cases[ i ].slot_end_ns, g_clock ), cases[ i ].cu );
   }
 
   /* A pending state whose grace ends before the step sends it is dropped
@@ -4091,7 +4091,7 @@ test_bam_outbound_send_blocked_is_not_failure( fd_wksp_t * wksp ) {
   FD_TEST( decoded.msg.versioned_msg.v0.msg.heart_beat.time_sent_microseconds==(ulong)( now/1000L ) );
   FD_TEST( state->bam_last_validator_heartbeat_ns==now );
   FD_TEST( fd_bam_client_step_reconnect( state, now )==1 );
-  test_bam_expect_leader_state( state, 42UL, 7U, 123U );
+  test_bam_expect_leader_state( state, 42UL, 7U, 0U, 123U );
   FD_TEST( fd_bam_client_step_reconnect( state, now )==1 );
   test_bam_expect_msg( state, &decoded, FD_BAM_PB_SCHEDULER_MESSAGE_V0_MULTIPLE_ATOMIC_TXN_BATCH_RESULT_TAG );
   FD_TEST( !state->bam_leader_pending );
@@ -4671,7 +4671,7 @@ test_bam_pack_leader_slot_change_flushes_immediately( fd_wksp_t * wksp ) {
   FD_TEST( state->bam_leader_state.slot_cu_budget_remaining == ingress.leader.slot_cu_budget_remaining );
   FD_TEST( state->metrics.outbound_enqueue_outcome_cnt[ FD_METRICS_ENUM_BAM_ENQUEUE_RESULT_V_LEADER_STATE_ENQUEUED_IDX ] == 1UL );
 
-  test_bam_expect_leader_state( state, ingress.leader.slot, ingress.leader.tick, ingress.leader.slot_cu_budget_remaining );
+  test_bam_expect_leader_state( state, ingress.leader.slot, ingress.leader.tick, 0U, ingress.leader.slot_cu_budget_remaining );
 
   /* A slot change that finds the TX path busy stays pending for a later
      step and is not a send failure. */
@@ -5120,6 +5120,16 @@ test_bam_wire_fixtures( fd_wksp_t * wksp ) {
   FD_TEST( state->builder_commission==5U );
 
   test_bam_env_destroy( env );
+}
+
+static void
+test_bam_slot_tail_remaining_us( void ) {
+  long now = 1000000000L;
+  FD_TEST( fd_bam_slot_tail_remaining_us( now + (long)150e6, now )==100000U );
+  FD_TEST( fd_bam_slot_tail_remaining_us( now + (long)30e6,  now )==30000U  );
+  FD_TEST( fd_bam_slot_tail_remaining_us( now + 500000L,     now )==0U      );
+  FD_TEST( fd_bam_slot_tail_remaining_us( now - 1L,          now )==0U      );
+  FD_TEST( fd_bam_slot_tail_remaining_us( 0L,                now )==0U      );
 }
 
 /* Codes the node treats differently must match jito-solana: an unsupported
@@ -7195,6 +7205,7 @@ main( int     argc,
   test_bam_scheduler_result_publishes_message( wksp );
   test_bam_wire_fixtures( wksp );
   test_bam_txn_err_mapping_matches_jito();
+  test_bam_slot_tail_remaining_us();
 
   /* Control surface */
   test_bam_ctrl_updates_url_and_sni( wksp );
