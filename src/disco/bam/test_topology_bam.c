@@ -505,6 +505,15 @@ test_bam_smt_sibling( ulong phys ) {
     FD_LOG_ERR(( "%lu cores: bam on cpu %lu and bundle on cpu %lu are not siblings", phys, bam, bundle ));
 }
 
+/* A config that still sets the removed [tiles.bam] tls_cert_verify
+   loads, with the key ignored. */
+static void
+test_bam_removed_tls_cert_verify( void ) {
+  static config_t config[1];
+  static char const old[] = "[tiles.bam]\n  tls_cert_verify = false\n";
+  fd_config_load_buf( config, old, sizeof(old)-1UL, "old.toml" );
+}
+
 int
 main( int     argc,
       char ** argv ) {
@@ -524,6 +533,7 @@ main( int     argc,
   test_topology( 1, 1, 0, "performance" );
   test_bam_boot_to_standby();
   test_bam_multi_dedup();
+  test_bam_removed_tls_cert_verify();
 
   test_bam_smt_sibling( 24UL );
   test_bam_smt_sibling( 32UL );
