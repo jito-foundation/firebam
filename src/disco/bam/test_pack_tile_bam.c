@@ -838,6 +838,127 @@ test_pack_tile_bam_signature_prefix_collision( void ) {
   test_pack_tile_harness_delete( h );
 }
 
+/* Signatures sharing a prefix must spread across chains under the map's
+   startup seed, keep lookup chains flat, survive work moves, and still
+   resolve true hash collisions by full 64-byte comparison. */
+static void
+test_pack_tile_bam_signature_prefix_spread( void ) {
+  ulong const work_cnt  = 1024UL;
+  ulong const ele_cnt   = work_cnt*FD_PACK_MAX_TXN_PER_BUNDLE;
+  ulong const chain_cnt = pack_tile_bam_sig_map_chain_cnt( work_cnt );
+  ulong const map_sz    = fd_ulong_align_up( pack_bam_sig_map_footprint( chain_cnt ), pack_bam_sig_map_align() );
+
+  fd_pack_ctx_t *      ctx      = aligned_alloc( alignof(fd_pack_ctx_t), fd_ulong_align_up( sizeof(fd_pack_ctx_t), alignof(fd_pack_ctx_t) ) );
+  pack_bam_work_t *    work     = aligned_alloc( alignof(pack_bam_work_t), fd_ulong_align_up( work_cnt*sizeof(pack_bam_work_t), alignof(pack_bam_work_t) ) );
+  pack_bam_sig_ele_t * sig_pool = aligned_alloc( alignof(pack_bam_sig_ele_t), fd_ulong_align_up( ele_cnt*sizeof(pack_bam_sig_ele_t), alignof(pack_bam_sig_ele_t) ) );
+  void *               map_mem  = aligned_alloc( pack_bam_sig_map_align(), map_sz );
+  FD_TEST( ctx && work && sig_pool && map_mem );
+
+  fd_memset( ctx, 0, sizeof(*ctx) );
+  ctx->bam_work     = work;
+  ctx->bam_work_max = work_cnt;
+  ctx->bam_sig_pool = sig_pool;
+  ctx->bam_sig_map  = pack_bam_sig_map_join( pack_bam_sig_map_new( map_mem, chain_cnt, 0x123456789abcdef0UL ) );
+  FD_TEST( ctx->bam_sig_map );
+
+  uchar sig[ sizeof(fd_ed25519_sig_t) ];
+  fd_memset( sig, 0x5a, sizeof(sig) );
+  for( ulong i=0UL; i<work_cnt; i++ ) {
+    FD_STORE( ulong, sig+56UL, i );
+    FD_TEST( pack_tile_append_bam_work( ctx, sig, 0L, (uint)i, 0U, 100UL, 100UL, 1U ) );
+  }
+  FD_TEST( !pack_bam_sig_map_verify( ctx->bam_sig_map, ele_cnt, ctx->bam_sig_pool ) );
+
+  ulong visited = 0UL, non_empty_chains = 0UL, max_chain_len = 0UL;
+  for( ulong i=0UL; i<work_cnt; i++ ) {
+    ulong head = i*FD_PACK_MAX_TXN_PER_BUNDLE;
+    if( sig_pool[ head ].prev!=UINT_MAX ) continue;
+    non_empty_chains++;
+    ulong len = 0UL;
+    for( uint cur=(uint)head; cur!=UINT_MAX; cur=sig_pool[ cur ].next ) len++;
+    visited += len;
+    if( len>max_chain_len ) max_chain_len = len;
+  }
+  FD_TEST( visited==work_cnt );
+  FD_TEST( non_empty_chains>=work_cnt/2UL );
+  FD_TEST( max_chain_len<=8UL );
+
+  for( ulong i=0UL; i<work_cnt; i++ ) {
+    FD_STORE( ulong, sig+56UL, i );
+    FD_TEST( pack_tile_bam_work_find( ctx, sig, NULL )==i );
+    ulong key = pack_tile_bam_sig_key( ctx, sig );
+    ulong ele = pack_bam_sig_map_idx_query_const( ctx->bam_sig_map, &key, PACK_BAM_SIG_MAP_NULL, sig_pool );
+    FD_TEST( ele==i*FD_PACK_MAX_TXN_PER_BUNDLE );
+    FD_TEST( pack_bam_sig_map_idx_next_const( ele, PACK_BAM_SIG_MAP_NULL, sig_pool )==PACK_BAM_SIG_MAP_NULL );
+  }
+
+  /* Swap-remove moves the last item into slot 0 and keeps its key. */
+  ulong moved_key = sig_pool[ (work_cnt-1UL)*FD_PACK_MAX_TXN_PER_BUNDLE ].key;
+  pack_tile_bam_work_swap_remove( ctx, 0UL );
+  FD_TEST( !pack_bam_sig_map_verify( ctx->bam_sig_map, ele_cnt, ctx->bam_sig_pool ) );
+  FD_STORE( ulong, sig+56UL, 0UL );
+  FD_TEST( pack_tile_bam_work_find( ctx, sig, NULL )==ctx->bam_work_cnt );
+  FD_STORE( ulong, sig+56UL, work_cnt-1UL );
+  FD_TEST( pack_tile_bam_work_find( ctx, sig, NULL )==0UL );
+  FD_TEST( sig_pool[ 0 ].key==moved_key );
+
+  /* Forced 64-bit hash collision still resolves via full 64-byte memcmp. */
+  ulong ele0 = 0UL;
+  ulong ele1 = FD_PACK_MAX_TXN_PER_BUNDLE;
+  pack_bam_sig_map_idx_remove_fast( ctx->bam_sig_map, ele0, sig_pool );
+  sig_pool[ ele0 ].key = sig_pool[ ele1 ].key;
+  pack_bam_sig_map_idx_insert( ctx->bam_sig_map, ele0, sig_pool );
+  FD_STORE( ulong, sig+56UL, 1UL );
+  FD_TEST( pack_tile_bam_work_find( ctx, sig, NULL )==1UL );
+
+  /* Every byte of the 64-byte signature contributes to the key. */
+  ulong base_key = pack_tile_bam_sig_key( ctx, sig );
+  for( ulong off=0UL; off<sizeof(sig); off++ ) {
+    sig[ off ] ^= 1U;
+    FD_TEST( pack_tile_bam_sig_key( ctx, sig )!=base_key );
+    sig[ off ] ^= 1U;
+  }
+
+  /* Changing the startup seed changes the mapped keys for the same prefix. */
+  pack_bam_sig_map_delete( pack_bam_sig_map_leave( ctx->bam_sig_map ) );
+  ctx->bam_sig_map = pack_bam_sig_map_join( pack_bam_sig_map_new( map_mem, chain_cnt, 0xfedcba9876543210UL ) );
+  FD_TEST( ctx->bam_sig_map );
+  FD_TEST( pack_tile_bam_sig_key( ctx, sig )!=base_key );
+
+  /* Non-leading copies of Y ([Y,w] + many [z_i,Y]) are keyed apart from
+     Y's leading entry so leading-only lookups stay O(1) while any-position
+     lookups still find both leading and member entries. */
+  ctx->bam_work_cnt = 0UL;
+  uchar y_sig[ sizeof(fd_ed25519_sig_t) ];
+  uchar pair_sigs[ 2 ][ sizeof(fd_ed25519_sig_t) ];
+  test_pack_tile_fill_sig( y_sig, 0x5AU );
+  fd_memcpy( pair_sigs[ 0 ], y_sig, sizeof(y_sig) );
+  test_pack_tile_fill_sig( pair_sigs[ 1 ], 0xA5U );
+  FD_TEST( pack_tile_track_bam_work( ctx, pair_sigs, 0L, 1U, 0U, 100UL, 100UL, 2U ) );
+  for( ulong i=1UL; i<64UL; i++ ) {
+    test_pack_tile_fill_sig( pair_sigs[ 0 ], (uchar)( 0x60U + (i & 0x3FU) ) );
+    FD_STORE( ulong, pair_sigs[ 0 ]+56UL, i );
+    fd_memcpy( pair_sigs[ 1 ], y_sig, sizeof(y_sig) );
+    FD_TEST( pack_tile_track_bam_work( ctx, pair_sigs, 0L, (uint)(i+1UL), 0U, 100UL, 100UL, 2U ) );
+  }
+  ulong y_lead_key = pack_tile_bam_sig_key( ctx, y_sig );
+  ulong y_lead_ele = pack_bam_sig_map_idx_query_const( ctx->bam_sig_map, &y_lead_key, PACK_BAM_SIG_MAP_NULL, sig_pool );
+  FD_TEST( y_lead_ele==0UL );
+  FD_TEST( pack_bam_sig_map_idx_next_const( y_lead_ele, PACK_BAM_SIG_MAP_NULL, sig_pool )==PACK_BAM_SIG_MAP_NULL );
+  FD_TEST( pack_tile_bam_work_find( ctx, y_sig, NULL )==0UL );
+  uchar matched_idx = UCHAR_MAX;
+  FD_TEST( pack_tile_bam_work_find( ctx, y_sig, &matched_idx )==0UL && matched_idx==0U );
+  pack_tile_bam_work_swap_remove( ctx, 0UL );
+  FD_TEST( pack_tile_bam_work_find( ctx, y_sig, NULL )==ctx->bam_work_cnt );
+  matched_idx = UCHAR_MAX;
+  FD_TEST( pack_tile_bam_work_find( ctx, y_sig, &matched_idx )<ctx->bam_work_cnt && matched_idx==1U );
+
+  free( map_mem );
+  free( sig_pool );
+  free( work );
+  free( ctx );
+}
+
 /* The three results published from out seq first_seq, one per
    [_,X] batch first_seq_id+i, in any order. */
 static void
@@ -4189,15 +4310,20 @@ test_pack_init_topo( fd_topo_t ** _topo,
    bundle arrives. */
 static void
 test_pack_tile_unprivileged_init_enables_bam( void ) {
-  fd_topo_t * topo;
-  fd_topo_tile_t * tile = test_pack_init_topo( &topo, 1 );
-  privileged_init( topo, tile );
-  unprivileged_init( topo, tile );
-  fd_pack_ctx_t * ctx = fd_topo_obj_laddr( topo, tile->tile_obj_id );
-  FD_TEST( ctx->bam_work_max && ctx->bam_status_fseq && ctx->bam_gen_fseq );
-  FD_TEST( fd_pack_bam_enabled( ctx->pack ) );
-  fd_pack_delete( fd_pack_leave( ctx->pack ) );
-  while( test_pack_init_alloc_cnt ) free( test_pack_init_allocs[ --test_pack_init_alloc_cnt ] );
+  ulong seeds[ 2 ];
+  for( ulong i=0UL; i<2UL; i++ ) {
+    fd_topo_t * topo;
+    fd_topo_tile_t * tile = test_pack_init_topo( &topo, 1 );
+    privileged_init( topo, tile );
+    unprivileged_init( topo, tile );
+    fd_pack_ctx_t * ctx = fd_topo_obj_laddr( topo, tile->tile_obj_id );
+    FD_TEST( ctx->bam_work_max && ctx->bam_status_fseq && ctx->bam_gen_fseq );
+    FD_TEST( fd_pack_bam_enabled( ctx->pack ) );
+    seeds[ i ] = pack_bam_sig_map_seed( ctx->bam_sig_map );
+    fd_pack_delete( fd_pack_leave( ctx->pack ) );
+    while( test_pack_init_alloc_cnt ) free( test_pack_init_allocs[ --test_pack_init_alloc_cnt ] );
+  }
+  FD_TEST( seeds[ 0 ]!=seeds[ 1 ] );
 }
 
 static void
@@ -4292,6 +4418,7 @@ main( int     argc,
   test_pack_tile_bam_leader_state_is_rate_limited();
   test_pack_tile_bam_work_tracking_mutations();
   test_pack_tile_bam_signature_prefix_collision();
+  test_pack_tile_bam_signature_prefix_spread();
   test_pack_tile_bam_pack_evicted_bundle_is_reconciled();
   test_pack_tile_bam_sig0_shared_with_untracked_pack_txn_is_accepted();
   test_pack_tile_bam_overlapping_bundle_leading_sig_is_accepted();

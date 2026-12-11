@@ -10,6 +10,7 @@
 #include "../bam/fd_bam_microblock.h"
 #include "../topo/fd_topo.h"
 #include "../../ballet/base58/fd_base58.h"
+#include "../../util/fd_hash32.h"
 
 #define FD_PACK_BAM_RECENT_SLOT_CNT 32UL
 
@@ -34,13 +35,12 @@ typedef struct {
 
 #define PACK_BAM_WORK_MAX (8192UL)
 
-/* Index live member signatures by their first 8 bytes; confirm all 64
-   bytes on lookup. Each member uses pool slot
-   work_idx*FD_PACK_MAX_TXN_PER_BUNDLE+txn_idx. Update the index when work
-   moves. */
+/* Index live member signatures by a seeded 64-byte hash; confirm all
+   64 bytes on lookup.  Each member uses pool slot
+   work_idx*FD_PACK_MAX_TXN_PER_BUNDLE+txn_idx. */
 
 typedef struct {
-  ulong key;      /* first 8 bytes of bam_work[ work_idx ].sig[ txn_idx ] */
+  ulong key;      /* seeded 64-byte hash of bam_work[ work_idx ].sig[ txn_idx ] */
   uint  next;
   uint  prev;
   uint  work_idx;
@@ -50,6 +50,7 @@ typedef struct {
 #define MAP_NAME                           pack_bam_sig_map
 #define MAP_ELE_T                          pack_bam_sig_ele_t
 #define MAP_KEY                            key
+#define MAP_KEY_HASH( key, seed )          ((void)(seed), *(key))
 #define MAP_IDX_T                          uint
 #define MAP_NEXT                           next
 #define MAP_PREV                           prev
