@@ -258,7 +258,7 @@ pack_tile_bam_index_insert_work( fd_pack_ctx_t * ctx,
   for( ulong txn_idx=0UL; txn_idx<work->txn_cnt; txn_idx++ ) {
     ulong ele_idx = work_idx*FD_PACK_MAX_TXN_PER_BUNDLE + txn_idx;
     pack_bam_sig_ele_t * ele = &ctx->bam_sig_pool[ ele_idx ];
-    ele->key      = pack_tile_bam_sig_key( ctx, work->sig[ txn_idx ] );
+    ele->key      = pack_tile_bam_sig_key( ctx, work->sig[ txn_idx ] ) ^ (ulong)!!txn_idx;
     ele->work_idx = (uint)work_idx;
     ele->txn_idx  = (uchar)txn_idx;
     pack_bam_sig_map_idx_insert( ctx->bam_sig_map, ele_idx, ctx->bam_sig_pool );
@@ -307,23 +307,25 @@ pack_tile_bam_work_swap_remove( fd_pack_ctx_t * ctx,
 }
 
 /* Find a signature among the tracked work.  A NULL matched_idx
-   restricts the lookup to leading signatures; otherwise it receives the
-   matched member index.  Return bam_work_cnt on miss.  Check full
-   signatures among hash matches to resolve collisions. */
+   restricts the lookup to leading signatures; otherwise it searches
+   leading entries then non-leading member entries (keyed apart by XOR 1)
+   and writes the matched member index.  Return bam_work_cnt on miss. */
 static inline ulong
 pack_tile_bam_work_find( fd_pack_ctx_t const * ctx,
                           void const *          sig,
                           uchar *               matched_idx ) {
-  ulong key = pack_tile_bam_sig_key( ctx, sig );
-  for( ulong ele_idx = pack_bam_sig_map_idx_query_const( ctx->bam_sig_map, &key, PACK_BAM_SIG_MAP_NULL, ctx->bam_sig_pool );
-       ele_idx!=PACK_BAM_SIG_MAP_NULL;
-       ele_idx = pack_bam_sig_map_idx_next_const( ele_idx, PACK_BAM_SIG_MAP_NULL, ctx->bam_sig_pool ) ) {
-    pack_bam_sig_ele_t const * ele = &ctx->bam_sig_pool[ ele_idx ];
-    if( !matched_idx && ele->txn_idx ) continue;
-    pack_bam_work_t const * work = &ctx->bam_work[ ele->work_idx ];
-    if( FD_UNLIKELY( memcmp( work->sig[ ele->txn_idx ], sig, sizeof(fd_ed25519_sig_t) ) ) ) continue;
-    if( matched_idx ) *matched_idx = ele->txn_idx;
-    return ele->work_idx;
+  ulong hash = pack_tile_bam_sig_key( ctx, sig );
+  for( ulong member=0UL; member<=(ulong)!!matched_idx; member++ ) {
+    ulong key = hash ^ member;
+    for( ulong ele_idx = pack_bam_sig_map_idx_query_const( ctx->bam_sig_map, &key, PACK_BAM_SIG_MAP_NULL, ctx->bam_sig_pool );
+         ele_idx!=PACK_BAM_SIG_MAP_NULL;
+         ele_idx = pack_bam_sig_map_idx_next_const( ele_idx, PACK_BAM_SIG_MAP_NULL, ctx->bam_sig_pool ) ) {
+      pack_bam_sig_ele_t const * ele = &ctx->bam_sig_pool[ ele_idx ];
+      pack_bam_work_t const * work = &ctx->bam_work[ ele->work_idx ];
+      if( FD_UNLIKELY( memcmp( work->sig[ ele->txn_idx ], sig, sizeof(fd_ed25519_sig_t) ) ) ) continue;
+      if( matched_idx ) *matched_idx = ele->txn_idx;
+      return ele->work_idx;
+    }
   }
   return ctx->bam_work_cnt;
 }

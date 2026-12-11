@@ -892,7 +892,7 @@ test_pack_tile_bam_signature_prefix_spread( void ) {
     FD_TEST( pack_bam_sig_map_idx_next_const( ele, PACK_BAM_SIG_MAP_NULL, sig_pool )==PACK_BAM_SIG_MAP_NULL );
   }
 
-  /* Swap-remove moves the last item into slot 0 without rehashing. */
+  /* Swap-remove moves the last item into slot 0 and keeps its key. */
   ulong moved_key = sig_pool[ (work_cnt-1UL)*FD_PACK_MAX_TXN_PER_BUNDLE ].key;
   pack_tile_bam_work_swap_remove( ctx, 0UL );
   FD_TEST( !pack_bam_sig_map_verify( ctx->bam_sig_map, ele_cnt, ctx->bam_sig_pool ) );
@@ -924,6 +924,34 @@ test_pack_tile_bam_signature_prefix_spread( void ) {
   ctx->bam_sig_map = pack_bam_sig_map_join( pack_bam_sig_map_new( map_mem, chain_cnt, 0xfedcba9876543210UL ) );
   FD_TEST( ctx->bam_sig_map );
   FD_TEST( pack_tile_bam_sig_key( ctx, sig )!=base_key );
+
+  /* Non-leading copies of Y ([Y,w] + many [z_i,Y]) are keyed apart from
+     Y's leading entry so leading-only lookups stay O(1) while any-position
+     lookups still find both leading and member entries. */
+  ctx->bam_work_cnt = 0UL;
+  uchar y_sig[ sizeof(fd_ed25519_sig_t) ];
+  uchar pair_sigs[ 2 ][ sizeof(fd_ed25519_sig_t) ];
+  test_pack_tile_fill_sig( y_sig, 0x5AU );
+  fd_memcpy( pair_sigs[ 0 ], y_sig, sizeof(y_sig) );
+  test_pack_tile_fill_sig( pair_sigs[ 1 ], 0xA5U );
+  FD_TEST( pack_tile_track_bam_work( ctx, pair_sigs, 0L, 1U, 0U, 100UL, 100UL, 2U ) );
+  for( ulong i=1UL; i<64UL; i++ ) {
+    test_pack_tile_fill_sig( pair_sigs[ 0 ], (uchar)( 0x60U + (i & 0x3FU) ) );
+    FD_STORE( ulong, pair_sigs[ 0 ]+56UL, i );
+    fd_memcpy( pair_sigs[ 1 ], y_sig, sizeof(y_sig) );
+    FD_TEST( pack_tile_track_bam_work( ctx, pair_sigs, 0L, (uint)(i+1UL), 0U, 100UL, 100UL, 2U ) );
+  }
+  ulong y_lead_key = pack_tile_bam_sig_key( ctx, y_sig );
+  ulong y_lead_ele = pack_bam_sig_map_idx_query_const( ctx->bam_sig_map, &y_lead_key, PACK_BAM_SIG_MAP_NULL, sig_pool );
+  FD_TEST( y_lead_ele==0UL );
+  FD_TEST( pack_bam_sig_map_idx_next_const( y_lead_ele, PACK_BAM_SIG_MAP_NULL, sig_pool )==PACK_BAM_SIG_MAP_NULL );
+  FD_TEST( pack_tile_bam_work_find( ctx, y_sig, NULL )==0UL );
+  uchar matched_idx = UCHAR_MAX;
+  FD_TEST( pack_tile_bam_work_find( ctx, y_sig, &matched_idx )==0UL && matched_idx==0U );
+  pack_tile_bam_work_swap_remove( ctx, 0UL );
+  FD_TEST( pack_tile_bam_work_find( ctx, y_sig, NULL )==ctx->bam_work_cnt );
+  matched_idx = UCHAR_MAX;
+  FD_TEST( pack_tile_bam_work_find( ctx, y_sig, &matched_idx )<ctx->bam_work_cnt && matched_idx==1U );
 
   free( map_mem );
   free( sig_pool );
