@@ -15,8 +15,8 @@ static const fd_bundle_crank_3_t fd_bundle_crank_3_base[1] = {{
     .sig_cnt         =  1,
     ._sig_cnt        =  1,
     .ro_signed_cnt   =  0,
-    .ro_unsigned_cnt =  5,
-    .acct_addr_cnt   = 21,
+    .ro_unsigned_cnt =  6,
+    .acct_addr_cnt   = 22,
 
     .system_program         = { SYS_PROG_ID            },
     .compute_budget_program = { COMPUTE_BUDGET_PROG_ID },
@@ -33,8 +33,8 @@ static const fd_bundle_crank_3_t fd_bundle_crank_3_base[1] = {{
 
     .init_tip_distribution_acct = {
         .prog_id = 20,
-        .acct_cnt = 5,
-        .acct_idx = { 9, 13, 15, 0, 19 },
+        .acct_cnt = 6,
+        .acct_idx = { 9, 13, 15, 0, 19, 0 },
         .data_sz = 43,
         .ix_discriminator = { FD_BUNDLE_CRANK_DISC_INIT_TIP_DISTR },
     },
@@ -69,9 +69,10 @@ static const fd_bundle_crank_3_t fd_bundle_crank_3_base[1] = {{
     .tip_payment_program             =  { 0 },
 
     /* Fields that depend on the validator configuration: */
-    .authorized_voter       = { 0 },
-    .validator_vote_account = { 0 },
-    .memo.memo              = { 0 },
+    .authorized_voter         = { 0 },
+    .validator_vote_account   = { 0 },
+    .validator_payout_config  = { 0 },
+    .memo.memo                = { 0 },
     .init_tip_distribution_acct.merkle_root_upload_authority = { 0 },
     .init_tip_distribution_acct.commission_bps               = 0,
     .init_tip_distribution_acct.bump                         = 0,
@@ -184,6 +185,7 @@ fd_bundle_crank_gen_init( void                 * mem,
   memcpy( g->crank2, fd_bundle_crank_2_base, sizeof(fd_bundle_crank_2_base) );
 
   g->crank3->init_tip_distribution_acct.commission_bps = (ushort)commission_bps;
+  g->crank3->init_tip_distribution_acct.acct_idx[5]    = 20; /* no payout config until _generate says otherwise */
   memcpy( g->crank3->tip_distribution_program,                                tip_distribution_program_addr, 32UL );
   memcpy( g->crank3->tip_payment_program,                                     tip_payment_program_addr,      32UL );
   memcpy( g->crank3->validator_vote_account,                                  validator_vote_acct_addr,      32UL );
@@ -228,6 +230,21 @@ fd_bundle_crank_gen_init( void                 * mem,
                                                                 (fd_pubkey_t *)g->crank3->tip_distribution_program_config, out_bump, cerr ) );
   } while( 0 );
 
+  /* The validator payout config, unlike the tip distribution account,
+     is seeded by the vote account alone and so does not change with the
+     epoch. */
+  do {
+    uchar const * seeds[2] = {
+      (uchar const *)"VALIDATOR_PAYOUT_CONFIG",
+      (uchar const *)g->crank3->validator_vote_account
+    };
+    ulong seed_szs[2] = { 23UL, 32UL };
+    uchar out_bump[1];
+    FD_TEST( FD_PUBKEY_SUCCESS==fd_pubkey_find_program_address( (fd_pubkey_t const *)tip_distribution_program_addr,
+                                                                2UL, seeds, seed_szs,
+                                                                (fd_pubkey_t *)g->crank3->validator_payout_config, out_bump, cerr ) );
+  } while( 0 );
+
   /* Populate crank2 from crank3 */
   memcpy( g->crank2->tip_payment_accounts,            g->crank3->tip_payment_accounts,            8UL*32UL );
   memcpy( g->crank2->tip_distribution_program_config, g->crank3->tip_distribution_program_config,     32UL );
@@ -255,6 +272,7 @@ fd_bundle_crank_gen_init( void                 * mem,
   pidx_map_insert( g->map, (fd_acct_addr_t){{ EXPAND_ARR32( g->crank3->tip_payment_program,             0 ) }} )->idx=17UL;
   pidx_map_insert( g->map, (fd_acct_addr_t){{ EXPAND_ARR32( g->crank3->memo_program,                    0 ) }} )->idx=18UL;
   pidx_map_insert( g->map, (fd_acct_addr_t){{ EXPAND_ARR32( g->crank3->tip_distribution_program,        0 ) }} )->idx=20UL;
+  pidx_map_insert( g->map, (fd_acct_addr_t){{ EXPAND_ARR32( g->crank3->validator_payout_config,         0 ) }} )->idx=21UL;
 
   g->configured_epoch = ULONG_MAX;
   return g;
@@ -283,10 +301,12 @@ void
 fd_bundle_crank_get_addresses( fd_bundle_crank_gen_t * gen,
                                ulong                   epoch,
                                fd_acct_addr_t        * out_tip_payment_config,
-                               fd_acct_addr_t        * out_tip_receiver ) {
+                               fd_acct_addr_t        * out_tip_receiver,
+                               fd_acct_addr_t        * out_validator_payout_config ) {
   if( FD_UNLIKELY( epoch!=gen->configured_epoch ) ) fd_bundle_crank_update_epoch( gen, epoch );
-  memcpy( out_tip_payment_config, gen->crank3->tip_payment_program_config, 32UL );
-  memcpy( out_tip_receiver,       gen->crank3->new_tip_receiver,           32UL );
+  memcpy( out_tip_payment_config,      gen->crank3->tip_payment_program_config, 32UL );
+  memcpy( out_tip_receiver,            gen->crank3->new_tip_receiver,           32UL );
+  memcpy( out_validator_payout_config, gen->crank3->validator_payout_config,    32UL );
 }
 
 ulong
@@ -295,6 +315,7 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
                           fd_acct_addr_t                       const  * new_block_builder,
                           fd_acct_addr_t                       const  * identity,
                           fd_acct_addr_t                       const  * tip_receiver_owner,
+                          fd_acct_addr_t                       const  * validator_payout_config_owner,
                           ulong                                         epoch,
                           ulong                                         block_builder_commission,
                           uchar                                       * out_payload,
@@ -336,6 +357,8 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
     memcpy( gen->crank3->old_tip_receiver,  old_tip_payment_config->tip_receiver,  32UL );
     memcpy( gen->crank3->old_block_builder, old_tip_payment_config->block_builder, 32UL );
     gen->crank3->change_block_builder.block_builder_commission_pct = block_builder_commission;
+    int have_payout_config = fd_memeq( validator_payout_config_owner, gen->crank3->tip_distribution_program, sizeof(fd_acct_addr_t) );
+    gen->crank3->init_tip_distribution_acct.acct_idx[5] = fd_uchar_if( have_payout_config, 21, 20 );
   } else {
     memcpy( gen->crank2->authorized_voter,  identity,                              32UL );
     memcpy( gen->crank2->new_block_builder, new_block_builder,                     32UL );

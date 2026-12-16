@@ -120,8 +120,8 @@ test_bam_tip_preseed( void ) {
   static fd_bundle_crank_gen_t gen[1];
   FD_TEST( fd_bundle_crank_gen_init( gen, &tip_distr, &tip_payment, (fd_acct_addr_t const *)options->vote_pubkey.uc,
                                      &builder, "bal", 0UL ) );
-  fd_acct_addr_t config_addr, tip_receiver;
-  fd_bundle_crank_get_addresses( gen, 0UL, &config_addr, &tip_receiver );
+  fd_acct_addr_t config_addr, tip_receiver, payout_config;
+  fd_bundle_crank_get_addresses( gen, 0UL, &config_addr, &tip_receiver, &payout_config );
 
   /* Every account the crank writes exists, owned by its program */
   fd_genesis_account_t account[1];
@@ -138,13 +138,14 @@ test_bam_tip_preseed( void ) {
   fd_bundle_crank_tip_payment_config_t config[1];
   fd_memcpy( config, account->data, sizeof(config) );
   FD_TEST( !find_account( genesis, result_mem, (fd_pubkey_t const *)tip_receiver.b, account ) );
+  FD_TEST( !find_account( genesis, result_mem, (fd_pubkey_t const *)payout_config.b, account ) );
   fd_acct_addr_t owner = {0}; /* so the system program owns it */
   static uchar payload[ FD_TXN_MTU ];
   static uchar txn[ FD_TXN_MAX_SZ ] __attribute__((aligned(alignof(fd_txn_t))));
   fd_acct_addr_t const * identity = (fd_acct_addr_t const *)options->identity_pubkey.uc;
-  FD_TEST( fd_bundle_crank_generate( gen, config, &builder, identity, &owner, 0UL, 3UL, payload, (fd_txn_t *)txn )==sizeof(fd_bundle_crank_3_t) );
+  FD_TEST( fd_bundle_crank_generate( gen, config, &builder, identity, &owner, &owner, 0UL, 3UL, payload, (fd_txn_t *)txn )==sizeof(fd_bundle_crank_3_t) );
   fd_bundle_crank_apply( gen, config, &builder, &owner, 0UL, 3UL );
-  FD_TEST( !fd_bundle_crank_generate( gen, config, &builder, identity, &owner, 0UL, 3UL, payload, (fd_txn_t *)txn ) );
+  FD_TEST( !fd_bundle_crank_generate( gen, config, &builder, identity, &owner, &owner, 0UL, 3UL, payload, (fd_txn_t *)txn ) );
 }
 
 int
