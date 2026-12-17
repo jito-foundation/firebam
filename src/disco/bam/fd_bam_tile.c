@@ -1031,7 +1031,7 @@ fd_bam_tile_apply_ctrl_request( fd_bam_tile_t * ctx,
     if( FD_UNLIKELY( !runtime_url.port_len ) ) new_port = new_ssl ? FD_BAM_HTTPS_PORT : FD_BAM_HTTP_PORT;
 
     if( FD_UNLIKELY( ( command & FD_BAM_CTRL_CMD_SNI ) && fd_bam_registry_is_url( &runtime_url ) ) ) {
-      fd_cstr_printf( err, err_sz, NULL, "--sni does not apply to a BAM registry URL; nodes are verified by IP" );
+      fd_cstr_printf( err, err_sz, NULL, "--sni does not apply to a BAM registry URL or Jito BAM DNS name; nodes are verified by IP" );
       return -1;
     }
     int reg_rc = fd_bam_registry_take_url( ctx, ctx->ctrl->url, &runtime_url, new_ssl, new_port, err, err_sz );
