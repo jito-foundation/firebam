@@ -34,7 +34,7 @@ static const fd_bundle_crank_3_t fd_bundle_crank_3_base[1] = {{
     .init_tip_distribution_acct = {
         .prog_id = 20,
         .acct_cnt = 6,
-        .acct_idx = { 9, 13, 15, 0, 19, 0 },
+        .acct_idx = { 9, 13, 15, 0, 19, 20 },
         .data_sz = 43,
         .ix_discriminator = { FD_BUNDLE_CRANK_DISC_INIT_TIP_DISTR },
     },
@@ -185,7 +185,6 @@ fd_bundle_crank_gen_init( void                 * mem,
   memcpy( g->crank2, fd_bundle_crank_2_base, sizeof(fd_bundle_crank_2_base) );
 
   g->crank3->init_tip_distribution_acct.commission_bps = (ushort)commission_bps;
-  g->crank3->init_tip_distribution_acct.acct_idx[5]    = 20; /* no payout config until _generate says otherwise */
   memcpy( g->crank3->tip_distribution_program,                                tip_distribution_program_addr, 32UL );
   memcpy( g->crank3->tip_payment_program,                                     tip_payment_program_addr,      32UL );
   memcpy( g->crank3->validator_vote_account,                                  validator_vote_acct_addr,      32UL );
