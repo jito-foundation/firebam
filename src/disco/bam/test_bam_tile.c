@@ -5322,6 +5322,14 @@ test_bam_ctrl_registry( fd_wksp_t * wksp ) {
   FD_TEST( !ctx->registry.on && !ctrl.node[0] && !strcmp( ctrl.url, "https://bam.example.com:9443" ) );
   test_bam_check_endpoint( ctx, "bam.example.com", "bam.example.com", 9443U, 1U );
 
+  /* A Jito BAM DNS name follows its cluster's registry and refuses --sni. */
+  char const * jito = "http://testnet.bam.jito.wtf:50055";
+  fd_cstr_ncpy( ctrl.sni, "x.example", sizeof(ctrl.sni) );
+  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL|FD_BAM_CTRL_CMD_SNI, 1U, jito )==err );
+  FD_TEST( strstr( ctrl.error, "--sni" ) && !ctx->registry.on );
+  FD_TEST( test_bam_ctrl_request( ctx, FD_BAM_CTRL_CMD_URL, 1U, jito )==ok );
+  FD_TEST( ctx->registry.on && !strcmp( ctrl.url, "https://testnet.registry.bam.jito.wtf/v1/nodes" ) );
+
   test_bam_env_destroy( env );
 }
 

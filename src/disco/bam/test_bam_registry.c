@@ -374,6 +374,16 @@ test_take_url( void ) {
   FD_TEST( !is_registry( "https://203.0.113.1:50056/" ) );
   FD_TEST( !is_registry( "https://203.0.113.1:50056?x=1" ) );
 
+  /* A Jito BAM DNS name (any case, scheme or port) is one too; a
+     lookalike or a devnet name is not. */
+  FD_TEST(  is_registry( "http://mainnet.bam.jito.wtf:50055" ) );
+  FD_TEST(  is_registry( "https://AMS.Mainnet.bam.jito.wtf" ) );
+  FD_TEST(  is_registry( "http://testnet.bam.jito.wtf:50055" ) );
+  FD_TEST( !is_registry( "http://xmainnet.bam.jito.wtf:50055" ) );
+  FD_TEST( !is_registry( "http://mainnet.bam.jito.wtf.example:50055" ) );
+  FD_TEST( !is_registry( "https://mainnet.registry.bam.jito.wtf" ) );
+  FD_TEST( !is_registry( "http://devnet.bam.jito.wtf:50055" ) );
+
   static fd_bam_tile_t ctx[1];
   fd_bam_tile_ctx_defaults( ctx );
   fd_url_t url[1];
@@ -385,6 +395,10 @@ test_take_url( void ) {
      registry. */
   FD_TEST( fd_bam_registry_take_url( ctx, reg, url, 1, 50056, err, sizeof(err) )==-1 );
   FD_TEST( !ctx->registry.on && strstr( err, "CA certificate bundle" ) );
+  /* Without it, a Jito BAM DNS name is dialed as given. */
+  char const * jito0 = "http://mainnet.bam.jito.wtf:50055";
+  FD_TEST( fd_url_parse_cstr( url, jito0, strlen( jito0 ), NULL ) );
+  FD_TEST( !fd_bam_registry_take_url( ctx, jito0, url, 0, 50055, err, sizeof(err) ) && !ctx->registry.on );
   ctx->ca_store->cnt = 1UL;
 
   char const * plain = "http://registry.example/v1/nodes";
@@ -404,6 +418,14 @@ test_take_url( void ) {
   FD_TEST( fd_url_parse_cstr( url, reg_port, strlen( reg_port ), NULL ) );
   FD_TEST( fd_bam_registry_take_url( ctx, reg_port, url, 1, 8443, err, sizeof(err) )==1 );
   FD_TEST( ctx->registry.port==8443 );
+
+  /* It follows its cluster's registry, over https on 443. */
+  char const * jito = "http://ams.mainnet.bam.jito.wtf:50055";
+  FD_TEST( fd_url_parse_cstr( url, jito, strlen( jito ), NULL ) );
+  FD_TEST( fd_bam_registry_take_url( ctx, jito, url, 0, 50055, err, sizeof(err) )==1 );
+  FD_TEST( ctx->registry.on && ctx->registry.ssl && ctx->registry.port==443 );
+  FD_TEST( !strcmp( ctx->registry.url, "https://mainnet.registry.bam.jito.wtf/v1/nodes" ) );
+  FD_TEST( !strcmp( ctx->registry.host, "mainnet.registry.bam.jito.wtf" ) );
 
   char const * direct = "https://203.0.113.1:50056";
   FD_TEST( fd_url_parse_cstr( url, direct, strlen( direct ), NULL ) );
