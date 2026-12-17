@@ -116,7 +116,10 @@ typedef struct fd_bundle_crank_tip_payment_config fd_bundle_crank_tip_payment_co
    pubkey of the on-chain account owner of this validator's payout
    config account (also normally retrieved with get_addresses), with
    the same convention: the system program (111..1) when the account
-   does not exist.  The payout config is passed to the tip distribution
+   does not exist.  It is only consulted when the tip distribution
+   account must be created, i.e. when tip_receiver_owner is not the tip
+   distribution program, so callers may skip reading it and pass the
+   system program on the other path.  The payout config is passed to the tip distribution
    program only when that program owns it; otherwise the instruction
    signals the account as absent, which the program takes as a request
    to use the payout terms carried in the instruction data.  epoch is

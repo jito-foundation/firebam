@@ -345,16 +345,6 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
   int have_payout_config = fd_memeq( validator_payout_config_owner,
                                      gen->crank3->tip_distribution_program, sizeof(fd_acct_addr_t) );
 
-  if( FD_UNLIKELY( have_payout_config && !gen->payout_config_logged ) ) {
-    gen->payout_config_logged = 1;
-    FD_BASE58_ENCODE_32_BYTES( gen->crank3->validator_payout_config, payout_b58 );
-    FD_LOG_INFO(( "Validator payout config %s exists on chain.  The tip distribution program now takes the "
-                  "merkle root upload authority and the validator commission from it, so "
-                  "[tiles.bundle] tip_distribution_authority and commission_bps no longer affect new tip "
-                  "distribution accounts.  Change them with update_validator_payout_config, signed by the "
-                  "vote account's authorized withdrawer.", payout_b58 ));
-  }
-
   if( FD_LIKELY( fd_memeq( old_tip_payment_config->tip_receiver,  gen->crank3->new_tip_receiver, 32UL ) &&
                  fd_memeq( old_tip_payment_config->block_builder, new_block_builder,             32UL ) &&
                  !swap3                                                                                 &&
@@ -370,6 +360,16 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
     memcpy( gen->crank3->old_tip_receiver,  old_tip_payment_config->tip_receiver,  32UL );
     memcpy( gen->crank3->old_block_builder, old_tip_payment_config->block_builder, 32UL );
     gen->crank3->change_block_builder.block_builder_commission_pct = block_builder_commission;
+
+    if( FD_UNLIKELY( have_payout_config && !gen->payout_config_logged ) ) {
+      gen->payout_config_logged = 1;
+      FD_BASE58_ENCODE_32_BYTES( gen->crank3->validator_payout_config, payout_b58 );
+      FD_LOG_INFO(( "Validator payout config %s exists on chain.  The tip distribution program now takes the "
+                    "merkle root upload authority and the validator commission from it, so "
+                    "[tiles.bundle] tip_distribution_authority and commission_bps no longer affect new tip "
+                    "distribution accounts.  Change them with update_validator_payout_config, signed by the "
+                    "vote account's authorized withdrawer.", payout_b58 ));
+    }
   } else {
     memcpy( gen->crank2->authorized_voter,  identity,                              32UL );
     memcpy( gen->crank2->new_block_builder, new_block_builder,                     32UL );

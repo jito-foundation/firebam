@@ -1543,13 +1543,14 @@ prepare_leader_bank( fd_replay_tile_t *        ctx,
     }
     fd_accdb_unread_one( ctx->accdb, &tip_receiver_acc );
 
-    /* The payout config account is optional: validators that have not
-       created one still supply the payout terms in the instruction. */
-    fd_acc_t payout_config_acc = fd_accdb_read_one( ctx->accdb, bank->accdb_fork_id, validator_payout_config->b );
-    if( FD_LIKELY( payout_config_acc.lamports ) ) {
-      fd_memcpy( validator_payout_config_owner.uc, payout_config_acc.owner, 32UL );
+    if( FD_UNLIKELY( !fd_memeq( tip_receiver_owner.uc,
+                                ctx->bundle.gen->crank3->tip_distribution_program, 32UL ) ) ) {
+      fd_acc_t payout_config_acc = fd_accdb_read_one( ctx->accdb, bank->accdb_fork_id, validator_payout_config->b );
+      if( FD_LIKELY( payout_config_acc.lamports ) ) {
+        fd_memcpy( validator_payout_config_owner.uc, payout_config_acc.owner, 32UL );
+      }
+      fd_accdb_unread_one( ctx->accdb, &payout_config_acc );
     }
-    fd_accdb_unread_one( ctx->accdb, &payout_config_acc );
   }
 
   msg->slot                = slot;
