@@ -69,12 +69,18 @@ fd_bundle_crank_gen_init( void                 * mem,
    out_tip_payment_config and out_tip_receiver point to regions of
    memory that will be populated with the tip payment config account
    address and this validator's tip receiver account address for the
-   provided epoch. */
+   provided epoch.  out_validator_payout_config points to a region of
+   memory that will be populated with this validator's payout config
+   account address, which is seeded by the vote account alone and so
+   does not depend on the epoch.  When that account exists, the tip
+   distribution program takes the Merkle root upload authority and the
+   validator commission from it instead of from the instruction data. */
 void
 fd_bundle_crank_get_addresses( fd_bundle_crank_gen_t * gen,
                                ulong                   epoch,
                                fd_acct_addr_t        * out_tip_payment_config,
-                               fd_acct_addr_t        * out_tip_receiver );
+                               fd_acct_addr_t        * out_tip_receiver,
+                               fd_acct_addr_t        * out_validator_payout_config );
 
 
 /* fd_bundle_crank_tip_payment_config is the layout of the tip payment
@@ -106,7 +112,18 @@ typedef struct fd_bundle_crank_tip_payment_config fd_bundle_crank_tip_payment_co
    owner for accounts that don't exist is the system program (111..1).
    The only other acceptable answer is the tip distribution program
    (since it's a PDA of the tip distribution acct, no other program can
-   create it).  epoch is the epoch number of the slot in which the
+   create it).  validator_payout_config_owner likewise points to the
+   pubkey of the on-chain account owner of this validator's payout
+   config account (also normally retrieved with get_addresses), with
+   the same convention: the system program (111..1) when the account
+   does not exist.  It is only consulted when the tip distribution
+   account must be created, i.e. when tip_receiver_owner is not the tip
+   distribution program, so callers may skip reading it and pass the
+   system program on the other path.  The payout config is passed to the tip distribution
+   program only when that program owns it; otherwise the instruction
+   signals the account as absent, which the program takes as a request
+   to use the payout terms carried in the instruction data.  epoch is
+   the epoch number of the slot in which the
    transaction will be submitted.  block_builder_commission is the block
    builder's commission (in percentage points, not basis points like the
    validator's tip commission!).  This commission also typically comes
@@ -138,6 +155,7 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
                           fd_acct_addr_t                       const  * new_block_builder,
                           fd_acct_addr_t                       const  * identity,
                           fd_acct_addr_t                       const  * tip_receiver_owner,
+                          fd_acct_addr_t                       const  * validator_payout_config_owner,
                           ulong                                         epoch,
                           ulong                                         block_builder_commission,
                           uchar                                       * out_payload,
@@ -171,8 +189,8 @@ struct __attribute__((packed)) fd_bundle_crank_3 {
   uchar signature[64];
   uchar _sig_cnt; /* = 1 */
   uchar ro_signed_cnt; /* = 0 */
-  uchar ro_unsigned_cnt; /* = 5 */
-  uchar acct_addr_cnt; /* = 21 */
+  uchar ro_unsigned_cnt; /* = 6 */
+  uchar acct_addr_cnt; /* = 22 */
 
   /* Writable signers */
   /* 0 */   uchar authorized_voter[32];
@@ -193,6 +211,7 @@ struct __attribute__((packed)) fd_bundle_crank_3 {
   /* 18  */ uchar memo_program[32];
   /* 19  */ uchar system_program[32];
   /* 20  */ uchar tip_distribution_program[32];
+  /* 21  */ uchar validator_payout_config[32];
 
   uchar recent_blockhash[32];
   uchar instr_cnt; /* = 5 */
@@ -209,8 +228,12 @@ struct __attribute__((packed)) fd_bundle_crank_3 {
   /* Initialize Tip Distribution Account */
   struct __attribute__((packed)) {
   uchar prog_id; /* = 20 */
-  uchar acct_cnt; /* = 5 */
-  uchar acct_idx[5]; /* = { 9, 13, 15, 0, 19} */
+  uchar acct_cnt; /* = 6 */
+  /* = { 9, 13, 15, 0, 19, 21 } when the payout config exists.  That
+     last account is optional on chain, and Anchor spells an absent
+     optional account as the program's own id, so the last index is 20
+     (tip_distribution_program) instead when it does not exist. */
+  uchar acct_idx[6];
   uchar data_sz; /* = 43 */
   uchar ix_discriminator[8]; /* = {78 bf 19 b6 6f 31 b3 37} */
   uchar merkle_root_upload_authority[32];
@@ -332,6 +355,8 @@ struct fd_bundle_crank_gen_private {
   uchar txn3[ sizeof(fd_txn_t)+5UL*sizeof(fd_txn_instr_t) ] __attribute__(( aligned( alignof(fd_txn_t) ) ));
   uchar txn2[ sizeof(fd_txn_t)+4UL*sizeof(fd_txn_instr_t) ] __attribute__(( aligned( alignof(fd_txn_t) ) ));
   ulong configured_epoch;
+
+  int   payout_config_logged;
 
   fd_bundle_crank_gen_pidx_t map[32];
 };

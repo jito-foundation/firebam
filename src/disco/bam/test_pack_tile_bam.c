@@ -2710,7 +2710,8 @@ test_pack_callbacks_leader_on( test_pack_callbacks_t * e,
      that landed applied, is the next slot's on-chain state. */
   leader.epoch = ctx->crank->epoch;
   *leader.bundle->config = *ctx->crank->prev_config;
-  fd_memcpy( leader.bundle->tip_receiver_owner, ctx->crank->tip_receiver_owner, 32UL );
+  fd_memcpy( leader.bundle->tip_receiver_owner,            ctx->crank->tip_receiver_owner,            32UL );
+  fd_memcpy( leader.bundle->validator_payout_config_owner, ctx->crank->validator_payout_config_owner, 32UL );
   uchar leader_buf[ sizeof(leader) ] __attribute__((aligned(FD_CHUNK_ALIGN)));
   fd_memcpy( leader_buf, &leader, sizeof(leader) );
   ctx->in_kind[0] = IN_KIND_REPLAY;

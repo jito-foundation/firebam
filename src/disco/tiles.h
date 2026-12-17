@@ -77,6 +77,7 @@ struct fd_became_leader {
   struct {
     fd_bundle_crank_tip_payment_config_t config[1];
     uchar                                tip_receiver_owner[32];
+    uchar                                validator_payout_config_owner[32];
     uchar                                last_blockhash[32];
   } bundle[1];
 
