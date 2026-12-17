@@ -420,8 +420,7 @@ fd_pack_pop_deferred_bam_bundle( fd_pack_t *        pack,
     fd_pack_ord_txn_t * cur = treap_rev_iter_ele( iter, pool );
     if( FD_LIKELY( cur->skip==pack->compressed_slot_number &&
                    cur->txn->source_tpu==FD_TXN_M_TPU_SOURCE_BAM &&
-                   !(cur->txn->flags & FD_TXN_P_FLAGS_INITIALIZER_BUNDLE) &&
-                   cur->txn_e->bam.batch_idx==0U ) ) {
+                   !(cur->txn->flags & FD_TXN_P_FLAGS_INITIALIZER_BUNDLE) ) ) {
       fd_pack_invalidate_bundle_hint( pack );
       fd_txn_t const * txn = TXN(cur->txn);
       fd_memcpy( out_sig0, fd_txn_get_signatures( txn, cur->txn->payload ), sizeof(fd_ed25519_sig_t) );

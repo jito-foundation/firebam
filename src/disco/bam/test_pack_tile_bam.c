@@ -4459,7 +4459,7 @@ test_pack_callbacks_insert_sys_alloc( test_pack_callbacks_t * e,
 }
 
 /* When bam_work or pending_bundles (pack_depth/2) is full of slot-deferred
-   batches (e.g. pre-failure allocs after the 100 MB block cap is full),
+   batches (e.g. 20 MiB allocs after the 100 MB block cap is nearly full),
    admitting a fresh batch evicts the oldest deferred batch with
    CONTAINER_FULL and lets the fresh batch schedule.  When full of live
    batches, newcomers still reject. */
@@ -4467,7 +4467,6 @@ static void
 test_pack_tile_bam_full_tracking_evicts_deferred( void ) {
   ulong const TEN_MIB = 10UL*1024UL*1024UL;
   ulong const two_valid[ 2 ] = { TEN_MIB, TEN_MIB };
-  ulong const mixed3[ 3 ]    = { TEN_MIB, TEN_MIB, TEN_MIB+1UL };
 
   test_pack_callbacks_t e[1];
   fd_pack_ctx_t * ctx = test_pack_callbacks_new( e, FD_PACK_STRATEGY_BALANCED );
@@ -4488,9 +4487,9 @@ test_pack_tile_bam_full_tracking_evicts_deferred( void ) {
   }
   FD_TEST( ctx->bam_work_cnt==0UL && !test_pack_tile_result_cnt( e->h ) );
 
-  /* Fill bam_work with deferred [10M, 10M, 10M+1] batches. */
+  /* Fill bam_work with deferred [10M, 10M] batches. */
   for( uint k=0U; k<TEST_PACK_TILE_BAM_WORK_CAP; k++ ) {
-    test_pack_callbacks_insert_sys_alloc( e, 200U+k, 104UL, mixed3, 3UL );
+    test_pack_callbacks_insert_sys_alloc( e, 200U+k, 104UL, two_valid, 2UL );
   }
   FD_TEST( ctx->bam_work_cnt==TEST_PACK_TILE_BAM_WORK_CAP );
   for( ulong s=0UL; s<TEST_PACK_TILE_BAM_WORK_CAP*FD_PACK_BUNDLE_SKIP_CNT+2UL; s++ ) {
@@ -4547,7 +4546,7 @@ test_pack_tile_bam_full_tracking_evicts_deferred( void ) {
     test_pack_callbacks_step( e );
   }
   for( uint k=0U; k<4U; k++ ) {
-    test_pack_callbacks_insert_sys_alloc( e, 600U+k, 104UL, mixed3, 3UL );
+    test_pack_callbacks_insert_sys_alloc( e, 600U+k, 104UL, two_valid, 2UL );
   }
   for( ulong s=0UL; s<4UL*FD_PACK_BUNDLE_SKIP_CNT+2UL; s++ ) {
     test_pack_callbacks_step( e );

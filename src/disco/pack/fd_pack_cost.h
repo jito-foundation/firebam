@@ -7,7 +7,6 @@
 #include "../../flamenco/runtime/fd_system_ids_pp.h"
 #include "../../ballet/txn/fd_txn.h"
 #include "../../ballet/txn/fd_txn_v1.h"
-#include "../../ballet/utf8/fd_utf8.h"
 
 /* Transaction cost estimates sum signature, write-lock, instruction
    data, execution and loaded-account data costs.  Execution and loaded
@@ -170,24 +169,29 @@ FD_STATIC_ASSERT( FD_MAX_TXN_PER_SLOT_CU==(FD_PACK_MAX_COST_PER_BLOCK_UPPER_BOUN
    initially the status cache needs twice as much space. */
 #define FD_PACK_MAX_TXNCACHE_TXN_PER_SLOT (2UL*FD_MAX_TXN_PER_SLOT)
 
-/* Matches fd_system_program_instruction_decode() (limited to FD_TXN_MTU_V0)
-   so pack ignores allocations from undecodable System instructions or
-   instructions following one.  Returns 0 on valid decode, -1 on error. */
+/* fd_pack_system_instr_alloc returns -1 only when
+   fd_system_program_instruction_decode() fails too: a known instruction
+   shorter than its fixed layout.  The runtime cost tracker then charges
+   the transaction 0 allocated bytes.  Anything else (unknown
+   discriminants, seed UTF-8, the FD_TXN_MTU_V0 decode limit) returns 0,
+   which can only overestimate.  On 0, *out_space is the requested
+   allocation (0 if none). */
 static inline int
 fd_pack_system_instr_alloc( uchar const * base,
                             ulong         data_sz,
                             ulong *       out_space ) {
-  ulong rem = fd_ulong_min( data_sz, FD_TXN_MTU_V0 );
+  ulong rem = data_sz;
   if( FD_UNLIKELY( rem<4UL ) ) return -1;
   uint discriminant = FD_LOAD( uint, base );
   base += 4UL; rem -= 4UL;
   ulong seed_len;
   ulong space = 0UL;
   switch( discriminant ) {
-    case 0U: /* FD_SYSTEM_PROGRAM_INSTR_CREATE_ACCOUNT */
-    case 13U: /* FD_SYSTEM_PROGRAM_INSTR_CREATE_ACCOUNT_ALLOW_PREFUND */
-      /* Agave returns 0 for disc 13 until the feature gate activates.
-         Act conservatively on valid decode rather than feature-gating. */
+    /* Agave returns 0 for create_account_allow_prefund until the
+       feature gate has been activated.  Rather than feature gate this,
+       we just act conservatively. */
+    case 0U:  /* FD_SYSTEM_PROGRAM_INSTR_CREATE_ACCOUNT */
+    case 13U: /* create_account_allow_prefund */
       if( FD_UNLIKELY( rem<48UL ) ) return -1;
       space = FD_LOAD( ulong, base+8UL );
       break;
@@ -205,7 +209,6 @@ fd_pack_system_instr_alloc( uchar const * base,
       seed_len = FD_LOAD( ulong, base+32UL );
       base += 40UL; rem -= 40UL;
       if( FD_UNLIKELY( rem<seed_len ) ) return -1;
-      if( seed_len && FD_UNLIKELY( !fd_utf8_verify( (char const *)base, seed_len ) ) ) return -1;
       base += seed_len; rem -= seed_len;
       if( FD_UNLIKELY( rem<48UL ) ) return -1;
       space = FD_LOAD( ulong, base+8UL );
@@ -222,7 +225,6 @@ fd_pack_system_instr_alloc( uchar const * base,
       seed_len = FD_LOAD( ulong, base+32UL );
       base += 40UL; rem -= 40UL;
       if( FD_UNLIKELY( rem<seed_len ) ) return -1;
-      if( seed_len && FD_UNLIKELY( !fd_utf8_verify( (char const *)base, seed_len ) ) ) return -1;
       base += seed_len; rem -= seed_len;
       if( FD_UNLIKELY( rem<40UL ) ) return -1;
       space = FD_LOAD( ulong, base );
@@ -232,7 +234,6 @@ fd_pack_system_instr_alloc( uchar const * base,
       seed_len = FD_LOAD( ulong, base+32UL );
       base += 40UL; rem -= 40UL;
       if( FD_UNLIKELY( rem<seed_len ) ) return -1;
-      if( seed_len && FD_UNLIKELY( !fd_utf8_verify( (char const *)base, seed_len ) ) ) return -1;
       base += seed_len; rem -= seed_len;
       if( FD_UNLIKELY( rem<32UL ) ) return -1;
       break;
@@ -241,12 +242,11 @@ fd_pack_system_instr_alloc( uchar const * base,
       seed_len = FD_LOAD( ulong, base+8UL );
       base += 16UL; rem -= 16UL;
       if( FD_UNLIKELY( rem<seed_len ) ) return -1;
-      if( seed_len && FD_UNLIKELY( !fd_utf8_verify( (char const *)base, seed_len ) ) ) return -1;
       base += seed_len; rem -= seed_len;
       if( FD_UNLIKELY( rem<32UL ) ) return -1;
       break;
     default:
-      return -1;
+      break;
   }
   *out_space = space;
   return 0;
@@ -311,7 +311,7 @@ fd_pack_compute_cost( fd_txn_t const * txn,
   ulong non_builtin_cnt    = 0UL; /* <= FD_TXN_INSTR_MAX */
   ulong precompile_sig_cnt = 0UL; /* <= FD_TXN_INSTR_MAX * UCHAR_MAX */
   ulong allocated_data     = 0UL; /* in bytes */
-  int   alloc_stopped      = 0;
+  int   alloc_invalid      = 0;
   fd_acct_addr_t const * addr_base = fd_txn_get_acct_addrs( txn, payload );
 
   fd_compute_budget_program_state_t cbp[1];
@@ -371,55 +371,46 @@ fd_pack_compute_cost( fd_txn_t const * txn,
 #define MAX_ALLOC          (20UL*1024UL*1024UL) /* MAX_PERMITTED_ACCOUNTS_DATA_ALLOCATIONS_PER_TRANSACTION */
 #define DEFAULT_ALLOC      (10UL*1024UL)        /* == MAX_PERMITTED_DATA_INCREASE */
     else if( FD_UNLIKELY( in_tbl==system_program_row ) ) {
-      /* Stop accumulating on the first undecodable or >10 MiB System
-         instruction so earlier zero-fills stay charged while the
-         failing instruction and unreachable suffix charge 0. */
-      if( FD_LIKELY( !alloc_stopped ) ) {
-        ulong space = 0UL;
-        if( FD_UNLIKELY( fd_pack_system_instr_alloc( payload + txn->instr[i].data_off, data_sz, &space ) ||
-                         space>MAX_ALLOC_PER_ACCT ) ) {
-          alloc_stopped = 1;
-        } else {
-          allocated_data += space;
-        }
-      }
+      /* Match runtime cost tracker: any System instruction that fails to
+         decode or allocates > 10 MiB fails execution and the transaction
+         contributes 0 bytes to the block allocation budget. */
+      ulong space = 0UL;
+      if( FD_UNLIKELY( fd_pack_system_instr_alloc( payload + txn->instr[i].data_off, data_sz, &space ) ||
+                       space>MAX_ALLOC_PER_ACCT ) ) alloc_invalid = 1;
+      else                                          allocated_data += space;
 #if FD_PACK_COST_USE_TRUE_ALLOC_BOUND
     } else if( FD_UNLIKELY( in_tbl==upgradeable_loader_row ) ) {
-      if( FD_LIKELY( !alloc_stopped ) ) {
-        ulong discriminant = ULONG_MAX;
-        uchar const * base = payload + txn->instr[i].data_off;
-        if( FD_UNLIKELY( data_sz<8UL ) ) continue;
-        discriminant = FD_LOAD( uint, base );
-        base += sizeof(uint);     data_sz -= sizeof(uint);
-        switch( discriminant ) {
-          case 6UL: /* fd_bpf_upgradeable_loader_program_instruction_enum_extend_program */
-          case 9UL: /* fd_bpf_upgradeable_loader_program_instruction_enum_extend_program_checked */
-            allocated_data += fd_ulong_min( MAX_ALLOC, FD_LOAD( uint, base ) );
-            break;
-          default:
-            allocated_data += DEFAULT_ALLOC; /* Some other instructions may alloc a tiny bit */
-            break;
-        }
+      ulong discriminant = ULONG_MAX;
+      uchar const * base = payload + txn->instr[i].data_off;
+      if( FD_UNLIKELY( data_sz<8UL ) ) continue;
+      discriminant = FD_LOAD( uint, base );
+      base += sizeof(uint);     data_sz -= sizeof(uint);
+      switch( discriminant ) {
+        case 6UL: /* fd_bpf_upgradeable_loader_program_instruction_enum_extend_program */
+        case 9UL: /* fd_bpf_upgradeable_loader_program_instruction_enum_extend_program_checked */
+          allocated_data += fd_ulong_min( MAX_ALLOC, FD_LOAD( uint, base ) );
+          break;
+        default:
+          allocated_data += DEFAULT_ALLOC; /* Some other instructions may alloc a tiny bit */
+          break;
       }
     } else if( FD_UNLIKELY( in_tbl==loader_v4_row ) ) {
-      if( FD_LIKELY( !alloc_stopped ) ) {
-        ulong discriminant = ULONG_MAX;
-        uchar const * base = payload + txn->instr[i].data_off;
-        if( FD_UNLIKELY( data_sz<8UL ) ) continue;
-        discriminant = FD_LOAD( uint, base );
-        base += sizeof(uint);     data_sz -= sizeof(uint);
-        switch( discriminant ) {
-          case 2UL: /* fd_loader_v4_program_instruction_enum_set_program_length */
-            allocated_data += fd_ulong_min( MAX_ALLOC, FD_LOAD( uint, base ) );
-            break;
-          default:
-            break;
-        }
+      ulong discriminant = ULONG_MAX;
+      uchar const * base = payload + txn->instr[i].data_off;
+      if( FD_UNLIKELY( data_sz<8UL ) ) continue;
+      discriminant = FD_LOAD( uint, base );
+      base += sizeof(uint);     data_sz -= sizeof(uint);
+      switch( discriminant ) {
+        case 2UL: /* fd_loader_v4_program_instruction_enum_set_program_length */
+          allocated_data += fd_ulong_min( MAX_ALLOC, FD_LOAD( uint, base ) );
+          break;
+        default:
+          break;
       }
     } else {
       /* This could be the writable accounts only, but this bound is
          much cheaper, and good enough. */
-      if( FD_LIKELY( !alloc_stopped ) ) allocated_data += DEFAULT_ALLOC * txn->instr[i].acct_cnt;
+      allocated_data += DEFAULT_ALLOC * txn->instr[i].acct_cnt;
 #endif /* FD_PACK_COST_USE_TRUE_ALLOC_BOUND */
     }
   }
@@ -434,7 +425,7 @@ fd_pack_compute_cost( fd_txn_t const * txn,
      allocation. See
      https://github.com/anza-xyz/agave/blob/2a61a3ecd417b0515c0b2f322d0128394f20626b/cost-model/src/cost_model.rs#L317-L318
    */
-  allocated_data = fd_ulong_min( allocated_data, MAX_ALLOC );
+  allocated_data = fd_ulong_if( alloc_invalid, 0UL, fd_ulong_min( allocated_data, MAX_ALLOC ) );
 #undef MAX_ALLOC_PER_ACCT
 #undef MAX_ALLOC
 #undef DEFAULT_ALLOC
