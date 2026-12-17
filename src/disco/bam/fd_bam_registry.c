@@ -112,12 +112,38 @@ reg_schedule( fd_bam_registry_t * reg,
   reg->resync_at = now+jitter;
 }
 
-int
-fd_bam_registry_is_url( fd_url_t const * url ) {
+static int
+reg_has_path( fd_url_t const * url ) {
   if( !url || !url->tail_len || url->tail[0]!='/' ) return 0;
   ulong n = 0UL;
   while( n<url->tail_len && url->tail[ n ]!='?' && url->tail[ n ]!='#' ) n++;
   return n>1UL;
+}
+
+/* reg_jito_dns returns the registry that replaces a node URL on a Jito
+   BAM DNS name ({mainnet,testnet}.bam.jito.wtf or a subdomain), and
+   NULL otherwise.  Jito is repointing its regional BAM names at the
+   registry (jito-solana #1873), and the cluster names resolve through
+   them. */
+
+static char const *
+reg_jito_dns( fd_url_t const * url ) {
+  static char const * const host[2] = { "mainnet.bam.jito.wtf", "testnet.bam.jito.wtf" };
+  static char const * const reg [2] = { "https://mainnet.registry.bam.jito.wtf/v1/nodes",
+                                        "https://testnet.registry.bam.jito.wtf/v1/nodes" };
+  if( !url || reg_has_path( url ) ) return NULL;
+  for( ulong i=0UL; i<2UL; i++ ) {
+    ulong n = strlen( host[ i ] );
+    if( url->host_len<n ) continue;
+    char const * s = url->host + url->host_len - n;
+    if( !strncasecmp( s, host[ i ], n ) && ( url->host_len==n || s[-1]=='.' ) ) return reg[ i ];
+  }
+  return NULL;
+}
+
+int
+fd_bam_registry_is_url( fd_url_t const * url ) {
+  return reg_has_path( url ) || !!reg_jito_dns( url );
 }
 
 /* ---- JSON ---------------------------------------------------------- */
@@ -341,7 +367,23 @@ fd_bam_registry_take_url( fd_bam_tile_t *  ctx,
                           ushort           port,
                           char *           err,
                           ulong            err_sz ) {
-  if( !fd_bam_registry_is_url( url ) ) return 0;
+  fd_url_t     jito_url[1];
+  char const * jito = reg_jito_dns( url );
+  if( jito && !ctx->ca_store->cnt ) {
+    FD_LOG_WARNING(( "BAM url `%s` is a Jito BAM DNS name, but following the Jito BAM registry needs the system "
+                     "CA certificate bundle, which was not found; dialing the url as given", raw ));
+    jito = NULL;
+  }
+  if( jito ) {
+    FD_TEST( fd_url_parse_cstr( jito_url, jito, strlen( jito ), NULL ) );
+    FD_LOG_WARNING(( "BAM url `%s` is a Jito BAM DNS name; following the Jito BAM registry `%s` instead.  "
+                     "Set the url to the registry to silence this, or to a BAM node's IP address to pin that node.",
+                     raw, jito ));
+    raw    = jito;
+    url    = jito_url;
+    is_ssl = 1;
+  }
+  if( !reg_has_path( url ) ) return 0;
   /* reqwest's default ports, not the BAM node ports the caller
      filled in. */
   if( !url->port_len ) port = is_ssl ? (ushort)443 : (ushort)80;

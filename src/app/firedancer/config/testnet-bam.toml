@@ -44,4 +44,4 @@ commission_bps = 1000
 
 [tiles.bam]
 enabled = true
-url = "http://testnet.bam.jito.wtf:50055"
+url = "https://testnet.registry.bam.jito.wtf/v1/nodes"

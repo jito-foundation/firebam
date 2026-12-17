@@ -182,7 +182,8 @@ typedef struct fd_bam_registry fd_bam_registry_t;
 
 FD_PROTOTYPES_BEGIN
 
-/* fd_bam_registry_is_url returns 1 when the path is longer than "/". */
+/* fd_bam_registry_is_url returns 1 when the path is longer than "/",
+   or the host is a Jito BAM DNS name (see fd_bam_registry_take_url). */
 
 int
 fd_bam_registry_is_url( fd_url_t const * url );
@@ -242,7 +243,11 @@ fd_bam_registry_redirect_target( fd_bam_registry_t * reg,
    target, 0 when raw is a direct node (nothing changed; the caller
    leaves registry mode once it has accepted the URL), and
    -1 when its host or path is too long or no system CA bundle was
-   loaded (registry fetches and nodes are always verified). */
+   loaded (registry fetches and nodes are always verified).  A node URL
+   on a Jito BAM DNS name ({mainnet,testnet}.bam.jito.wtf or a
+   subdomain) takes that cluster's Jito registry instead, with a
+   warning, unless no system CA bundle was loaded.  jito-solana instead
+   moves every node URL on mainnet and testnet unless --bam-direct. */
 
 int
 fd_bam_registry_take_url( fd_bam_tile_t *  ctx,
