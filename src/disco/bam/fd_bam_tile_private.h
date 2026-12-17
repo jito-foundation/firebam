@@ -594,12 +594,13 @@ fd_bam_leader_state_suppress_reason_cstr( uint reason ) {
 }
 
 /* Microseconds from now_ns until slot_end_ns, at most
-   FD_BAM_SLOT_TAIL_REMAINING_MAX_US.  0 without a slot end or when less
-   than FD_BAM_SLOT_TAIL_REMAINING_MIN_US remains. */
+   FD_BAM_SLOT_TAIL_REMAINING_MAX_US.  0 when less than
+   FD_BAM_SLOT_TAIL_REMAINING_MIN_US remains, which includes no slot end
+   (slot_end_ns 0 is always in the past). */
 FD_FN_CONST static inline uint
 fd_bam_slot_tail_remaining_us( long slot_end_ns,
                                long now_ns ) {
-  long left_us = slot_end_ns ? ( slot_end_ns - now_ns )/1000L : 0L;
+  long left_us = ( slot_end_ns - now_ns )/1000L;
   return left_us<FD_BAM_SLOT_TAIL_REMAINING_MIN_US ? 0U
        : (uint)fd_long_min( left_us, FD_BAM_SLOT_TAIL_REMAINING_MAX_US );
 }

@@ -4964,6 +4964,11 @@ test_bam_wire_fixtures( fd_wksp_t * wksp ) {
   FD_TEST( fd_bam_send_leader_state( state, &leader ) );
   test_bam_expect_tx_hex( state, "0a0412020801" );
 
+  /* v0 { leader_state { slot: 123456789012 tick: 63 slot_cu_budget_remaining: 48000000 slot_tail_remaining_us: 42000 } } */
+  leader = (fd_bam_leader_state_t){ .slot = 123456789012UL, .tick = 63U, .slot_cu_budget_remaining = 48000000U, .slot_end_ns = g_clock + (long)42e6 };
+  FD_TEST( fd_bam_send_leader_state( state, &leader ) );
+  test_bam_expect_tx_hex( state, "0a1412120894b4e4f4cb03103f1880d8f1162090c802" );
+
   /* v0 { multiple_atomic_txn_batch_result {
        results { seq_id: 900 committed {
          transaction_results { cus_consumed: 1 feepayer_balance_lamports: 1000 loaded_accounts_data_size: 2000 execution_success: true }
@@ -5126,7 +5131,11 @@ static void
 test_bam_slot_tail_remaining_us( void ) {
   long now = 1000000000L;
   FD_TEST( fd_bam_slot_tail_remaining_us( now + (long)150e6, now )==100000U );
+  FD_TEST( fd_bam_slot_tail_remaining_us( now + (long)100e6, now )==100000U );
   FD_TEST( fd_bam_slot_tail_remaining_us( now + (long)30e6,  now )==30000U  );
+  FD_TEST( fd_bam_slot_tail_remaining_us( now + 1000999L,    now )==1000U   );
+  FD_TEST( fd_bam_slot_tail_remaining_us( now + 1000000L,    now )==1000U   );
+  FD_TEST( fd_bam_slot_tail_remaining_us( now + 999999L,     now )==0U      );
   FD_TEST( fd_bam_slot_tail_remaining_us( now + 500000L,     now )==0U      );
   FD_TEST( fd_bam_slot_tail_remaining_us( now - 1L,          now )==0U      );
   FD_TEST( fd_bam_slot_tail_remaining_us( 0L,                now )==0U      );
