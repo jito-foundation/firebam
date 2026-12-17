@@ -1760,6 +1760,13 @@ telemetry = true
         # their certificates are always verified, so a registry URL
         # requires the system CA bundle (see tls_cert_verify).
         # `get-bam` shows the node in use.
+        #
+        # A node URL on a Jito BAM DNS name, such as
+        # "http://mainnet.bam.jito.wtf:50055" or
+        # "http://ams.mainnet.bam.jito.wtf:50055", follows the Jito
+        # registry of that cluster instead, since Jito is repointing
+        # its regional BAM names at the registry.  To pin one node, use
+        # its IP address.
         url = ""
 
         # Optional override for the TLS domain name presented by the
