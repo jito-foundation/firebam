@@ -633,8 +633,11 @@ test_optional_payout_config( void ) {
   }
 
   /* The previous leader controls the old tip receiver and old block
-     builder, so it can point either at the payout config to provoke a
-     duplicate account.  check_duplicates covers the pre-existing
+     builder, so it can point either at the payout config.  That must
+     not produce a duplicate account, and it must not land either of
+     them on a read only index: the tip payment program declares every
+     account below #[account(mut)], so a read only one fails the whole
+     crank with ConstraintMut.  check_duplicates covers the pre-existing
      accounts; this covers the one the payout config adds, for both
      cranks. */
   fd_rng_t _rng[1];
@@ -662,6 +665,12 @@ test_optional_payout_config( void ) {
         fd_chkdup_t chkdup[1];
         fd_chkdup_join( fd_chkdup_new( chkdup, rng ) );
         FD_TEST( !fd_chkdup_check( chkdup, addr, fd_txn_account_cnt( txn, FD_TXN_ACCT_CAT_ALL ), NULL, 0UL ) );
+
+        ulong ctr = swap3 ? 2UL : 1UL;
+        ulong cbb = swap3 ? 3UL : 2UL;
+        FD_TEST( fd_txn_is_writable( txn, payload[ txn->instr[ctr].acct_off+1UL ] ) );
+        FD_TEST( fd_txn_is_writable( txn, payload[ txn->instr[ctr].acct_off+3UL ] ) );
+        FD_TEST( fd_txn_is_writable( txn, payload[ txn->instr[cbb].acct_off+2UL ] ) );
       }
     }
   }
@@ -702,10 +711,11 @@ test_payout_config_collision( void ) {
 
       fd_acct_addr_t const * addr = fd_txn_get_acct_addrs( txn, payload );
 
-      /* The two accounts the tip payment program declares writable. */
       uchar otr = payload[ txn->instr[2].acct_off + 1UL ];
+      uchar ctr_bb = payload[ txn->instr[2].acct_off + 3UL ];
       uchar obb = payload[ txn->instr[3].acct_off + 2UL ];
       FD_TEST( fd_txn_is_writable( txn, otr ) );
+      FD_TEST( fd_txn_is_writable( txn, ctr_bb ) );
       FD_TEST( fd_txn_is_writable( txn, obb ) );
       FD_TEST( fd_memeq( addr+otr, old->tip_receiver, 32UL ) );
       /* When both collided they are the same account and share a slot. */
