@@ -558,6 +558,7 @@ bam_fuzz_step_outbound( fd_bam_tile_t * ctx,
     FD_TEST( leader_pending && !ctx->bam_leader_pending );
     FD_TEST( msg.leader_state.slot                    ==leader.slot                     );
     FD_TEST( msg.leader_state.tick                    ==leader.tick                     );
+    FD_TEST( msg.leader_state.slot_tail_remaining_us  ==fd_bam_slot_tail_remaining_us( leader.slot_end_ns, now ) );
     FD_TEST( msg.leader_state.slot_cu_budget_remaining==leader.slot_cu_budget_remaining );
     break;
   case FD_BAM_PB_SCHEDULER_MESSAGE_V0_MULTIPLE_ATOMIC_TXN_BATCH_RESULT_TAG: {

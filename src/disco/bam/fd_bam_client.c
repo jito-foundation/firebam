@@ -688,6 +688,7 @@ fd_bam_send_leader_state( fd_bam_tile_t *                ctx,
   msg.versioned_msg.v0.msg.leader_state = (fd_bam_pb_leader_state_t) {
     .slot                     = state->slot,
     .tick                     = state->tick,
+    .slot_tail_remaining_us   = fd_bam_slot_tail_remaining_us( state->slot_end_ns, now ),
     .slot_cu_budget_remaining = state->slot_cu_budget_remaining
   };
   return fd_bam_stream_send( ctx, &msg, FD_METRICS_ENUM_BAM_ENQUEUE_RESULT_V_LEADER_STATE_ENQUEUED_IDX,
