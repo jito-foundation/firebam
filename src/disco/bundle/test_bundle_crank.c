@@ -668,6 +668,70 @@ test_optional_payout_config( void ) {
   fd_rng_delete( fd_rng_leave( rng ) );
 }
 
+static void
+test_payout_config_collision( void ) {
+  fd_bundle_crank_gen_t g[1];
+  fd_bundle_crank_gen_init( g, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7,
+                              _T1pyyaTNZsKv2WcRAB8oVnk93mLJw2XzjtVYqCsaHqt,
+                              _3iPuTgpWaaC6jYEY7kd993QBthGsQTK3yPCrNJyPMhCD,
+                              _GZctHpWXmsZC1YHACTGGcHhYxjdRqQvTpYkb9LMvxDib, "NONE", 0UL );
+
+  fd_acct_addr_t tip_payment_config[1], tip_receiver[1], payout_config[1];
+  fd_bundle_crank_get_addresses( g, 740UL, tip_payment_config, tip_receiver, payout_config );
+
+  fd_rng_t _rng[1];
+  fd_rng_t * rng = fd_rng_join( fd_rng_new( _rng, 3U, 7UL ) );
+
+  /* collide: bit 0 old tip receiver, bit 1 old block builder */
+  for( int collide=0; collide<4; collide++ ) {
+    for( int exists=0; exists<2; exists++ ) {
+      fd_bundle_crank_tip_payment_config_t old[1] = {{ .discriminator = 0x82ccfa1ee0aa0c9bUL }};
+      fd_memcpy( old->tip_receiver,  (collide&1) ? payout_config->b : _GiLHMES95axFbFX7ogCTwL6QQ1uqspajz9SHMpt5dCGh->b, 32UL );
+      fd_memcpy( old->block_builder, (collide&2) ? payout_config->b : _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY->b,  32UL );
+      old->commission_pct = 5UL;
+
+      fd_acct_addr_t uncreated[1] = {{{ 0 }}}; /* tip receiver absent => crank3 */
+      fd_acct_addr_t const * payout_owner = exists ? _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7 : uncreated;
+
+      uchar payload[FD_TXN_MTU];
+      uchar txn_buf[FD_TXN_MAX_SZ] __attribute__((aligned(8)));
+      fd_txn_t * txn = (fd_txn_t *)txn_buf;
+      ulong sz = crank_generate_and_test( g, old, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
+          _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, uncreated, payout_owner, 740UL, 5UL, payload, txn );
+      FD_TEST( sz==FD_BUNDLE_CRANK_3_SZ );
+
+      fd_acct_addr_t const * addr = fd_txn_get_acct_addrs( txn, payload );
+
+      /* The two accounts the tip payment program declares writable. */
+      uchar otr = payload[ txn->instr[2].acct_off + 1UL ];
+      uchar obb = payload[ txn->instr[3].acct_off + 2UL ];
+      FD_TEST( fd_txn_is_writable( txn, otr ) );
+      FD_TEST( fd_txn_is_writable( txn, obb ) );
+      FD_TEST( fd_memeq( addr+otr, old->tip_receiver, 32UL ) );
+      /* When both collided they are the same account and share a slot. */
+      if( collide!=3 ) FD_TEST( fd_memeq( addr+obb, old->block_builder, 32UL ) );
+
+      /* The initialize instruction still points at the right address:
+         the real config when it exists, else the program's own id. */
+      uchar pay = payload[ txn->instr[1].acct_off + 5UL ];
+      FD_TEST( fd_memeq( addr+pay, exists ? payout_config->b
+                                          : _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7->b, 32UL ) );
+      FD_TEST( payload[ FD_BUNDLE_CRANK_PAYOUT_CFG_IDX_OFFSET ]==pay );
+
+      fd_chkdup_t chkdup[1];
+      fd_chkdup_join( fd_chkdup_new( chkdup, rng ) );
+      FD_TEST( !fd_chkdup_check( chkdup, addr, fd_txn_account_cnt( txn, FD_TXN_ACCT_CAT_ALL ), NULL, 0UL ) );
+    }
+  }
+  fd_rng_delete( fd_rng_leave( rng ) );
+
+  /* The generator derives the payout config once in _init, so a
+     perturbed run must not corrupt it for later slots. */
+  fd_acct_addr_t payout_after[1];
+  fd_bundle_crank_get_addresses( g, 740UL, tip_payment_config, tip_receiver, payout_after );
+  FD_TEST( fd_memeq( payout_config, payout_after, 32UL ) );
+}
+
 int
 main( int argc,
     char ** argv ) {
@@ -679,6 +743,7 @@ main( int argc,
   test_masks();
   test_zero_builder();
   test_optional_payout_config();
+  test_payout_config_collision();
 
 
   FD_LOG_NOTICE(( "pass" ));

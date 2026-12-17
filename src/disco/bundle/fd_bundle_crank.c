@@ -342,6 +342,9 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
 
   int swap3 = !fd_memeq( tip_receiver_owner, gen->crank3->tip_distribution_program, sizeof(fd_acct_addr_t) );
 
+  int have_payout_config = fd_memeq( validator_payout_config_owner,
+                                     gen->crank3->tip_distribution_program, sizeof(fd_acct_addr_t) );
+
   if( FD_LIKELY( fd_memeq( old_tip_payment_config->tip_receiver,  gen->crank3->new_tip_receiver, 32UL ) &&
                  fd_memeq( old_tip_payment_config->block_builder, new_block_builder,             32UL ) &&
                  !swap3                                                                                 &&
@@ -357,8 +360,6 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
     memcpy( gen->crank3->old_tip_receiver,  old_tip_payment_config->tip_receiver,  32UL );
     memcpy( gen->crank3->old_block_builder, old_tip_payment_config->block_builder, 32UL );
     gen->crank3->change_block_builder.block_builder_commission_pct = block_builder_commission;
-    int have_payout_config = fd_memeq( validator_payout_config_owner, gen->crank3->tip_distribution_program, sizeof(fd_acct_addr_t) );
-    gen->crank3->init_tip_distribution_acct.acct_idx[5] = fd_uchar_if( have_payout_config, 21, 20 );
   } else {
     memcpy( gen->crank2->authorized_voter,  identity,                              32UL );
     memcpy( gen->crank2->new_block_builder, new_block_builder,                     32UL );
@@ -413,7 +414,24 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
   fd_bundle_crank_gen_pidx_t dummy2[1] = {{ .idx = 12UL }};
   ulong swap2_unused_idx = ULONG_MAX;
 
-  fd_bundle_crank_gen_pidx_t * old_tr_pidx = pidx_map_query( gen->map, *old_tip_payment_config->tip_receiver, NULL );
+  int payout_is_old_tr = swap3 && fd_memeq( old_tip_payment_config->tip_receiver,  gen->crank3->validator_payout_config, 32UL );
+  int payout_is_old_bb = swap3 && fd_memeq( old_tip_payment_config->block_builder, gen->crank3->validator_payout_config, 32UL );
+
+  uchar payout_config_saved[32];
+  memcpy( payout_config_saved, gen->crank3->validator_payout_config, 32UL );
+  if( FD_UNLIKELY( payout_is_old_tr || payout_is_old_bb ) ) {
+    memset( gen->crank3->validator_payout_config, (char)0xDD, 32UL );
+  }
+
+  fd_bundle_crank_gen_pidx_t payout_at_11[1] = {{ .idx = 11UL }};
+  fd_bundle_crank_gen_pidx_t payout_at_12[1] = {{ .idx = 12UL }};
+
+  fd_bundle_crank_gen_pidx_t * old_tr_pidx;
+  if( FD_UNLIKELY( payout_is_old_tr ) ) {
+    old_tr_pidx = payout_at_11;
+    goto old_tr_done;
+  }
+  old_tr_pidx = pidx_map_query( gen->map, *old_tip_payment_config->tip_receiver, NULL );
   if( FD_LIKELY( NULL==old_tr_pidx ) ) {
     old_tr_pidx = pidx_map_insert( gen->map, *old_tip_payment_config->tip_receiver );
     old_tr_pidx->idx = 11UL;
@@ -436,8 +454,21 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
     gen->crank3->old_tip_receiver[0] = gen->crank3->old_block_builder[0]+1;
     gen->crank2->old_tip_receiver[0] = gen->crank2->old_block_builder[0]+1;
   }
+old_tr_done:
 
-  fd_bundle_crank_gen_pidx_t * old_bb_pidx = pidx_map_query( gen->map, *old_tip_payment_config->block_builder, NULL );
+  fd_bundle_crank_gen_pidx_t * old_bb_pidx;
+  if( FD_UNLIKELY( payout_is_old_bb ) ) {
+    if( FD_UNLIKELY( payout_is_old_tr ) ) {
+      memset( gen->crank3->old_block_builder, (char)0xFE, 32UL );
+      gen->crank3->old_block_builder[2] = gen->crank3->old_tip_receiver[2]+1;
+      old_bb_pidx = payout_at_11;
+    } else {
+      /* Index 12 holds the payout config address and is writable. */
+      old_bb_pidx = payout_at_12;
+    }
+    goto old_bb_done;
+  }
+  old_bb_pidx = pidx_map_query( gen->map, *old_tip_payment_config->block_builder, NULL );
   if( FD_UNLIKELY( NULL==old_bb_pidx ) ) {
     old_bb_pidx = pidx_map_insert( gen->map, *old_tip_payment_config->block_builder );
     old_bb_pidx->idx = 12UL;
@@ -452,6 +483,16 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
     gen->crank3->old_block_builder[2] = gen->crank3->old_tip_receiver[2]+1;
     gen->crank2->old_block_builder[2] = gen->crank2->old_tip_receiver[2]+1;
     if( FD_UNLIKELY( old_bb_pidx->idx==swap2_unused_idx ) ) old_bb_pidx = dummy1;
+  }
+old_bb_done:
+
+  if( FD_UNLIKELY( swap3 ) ) {
+    uchar payout_idx = 20; /* absent: the program's own id */
+    if( FD_LIKELY( have_payout_config ) ) {
+      payout_idx = (uchar)fd_ulong_if( payout_is_old_tr, 11UL,
+                   fd_ulong_if( payout_is_old_bb, 12UL, 21UL ) );
+    }
+    gen->crank3->init_tip_distribution_acct.acct_idx[5] = payout_idx;
   }
 
   gen->crank3->change_tip_receiver.acct_idx [1] = (uchar)(old_tr_pidx->idx);
@@ -470,8 +511,10 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
   if( FD_UNLIKELY( swap3 ) ) {
     fd_memcpy( out_payload, gen->crank3, sizeof(gen->crank3) );
     fd_memcpy( out_txn,     gen->txn3,   sizeof(gen->txn3)   );
+    memcpy( gen->crank3->validator_payout_config, payout_config_saved, 32UL );
     return sizeof(gen->crank3);
   } else {
+    memcpy( gen->crank3->validator_payout_config, payout_config_saved, 32UL );
     fd_memcpy( out_payload, gen->crank2, sizeof(gen->crank2) );
     fd_memcpy( out_txn,     gen->txn2,   sizeof(gen->txn2)   );
     return sizeof(gen->crank2);

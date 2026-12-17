@@ -141,7 +141,7 @@ fd_keyguard_authorize_bundle_crank_txn( fd_keyguard_authority_t const * authorit
       }
       if( !fd_memeq( data+FD_BUNDLE_CRANK_TIP_DISTRIBUTION_OFFSET-65UL, authority->tip_distribution_program, 32UL ) ) return 0;
       switch( data[ FD_BUNDLE_CRANK_PAYOUT_CFG_IDX_OFFSET-65UL ] ) {
-        case 20: case 21: break;
+        case 11: case 12: case 20: case 21: break;
         default: return 0;
       }
       break;
