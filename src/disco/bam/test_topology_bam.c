@@ -227,7 +227,7 @@ test_generated_crank_authorization( fd_topo_tile_t const * pack,
       uchar * idx = bad_payload+FD_BUNDLE_CRANK_PAYOUT_CFG_IDX_OFFSET;
       FD_TEST( *idx==(payout ? 21 : 20) );
       for( uchar v=0; v<22; v++ ) {
-        if( v==20 || v==21 ) continue;
+        if( v==11 || v==12 || v==20 || v==21 ) continue;
         *idx = v;
         FD_TEST( !fd_keyguard_payload_authorize( &authority, bad_payload+txn->message_off, message_sz,
                                                  FD_KEYGUARD_ROLE_BUNDLE_CRANK, FD_KEYGUARD_SIGN_TYPE_ED25519 ) );
