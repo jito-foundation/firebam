@@ -436,13 +436,10 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
   fd_bundle_crank_gen_pidx_t payout_at_11[1] = {{ .idx = 11UL }};
   fd_bundle_crank_gen_pidx_t payout_at_12[1] = {{ .idx = 12UL }};
 
-  fd_bundle_crank_gen_pidx_t * old_tr_pidx;
+  fd_bundle_crank_gen_pidx_t * old_tr_pidx = pidx_map_query( gen->map, *old_tip_payment_config->tip_receiver, NULL );
   if( FD_UNLIKELY( payout_is_old_tr ) ) {
     old_tr_pidx = payout_at_11;
-    goto old_tr_done;
-  }
-  old_tr_pidx = pidx_map_query( gen->map, *old_tip_payment_config->tip_receiver, NULL );
-  if( FD_LIKELY( NULL==old_tr_pidx ) ) {
+  } else if( FD_LIKELY( NULL==old_tr_pidx ) ) {
     old_tr_pidx = pidx_map_insert( gen->map, *old_tip_payment_config->tip_receiver );
     old_tr_pidx->idx = 11UL;
     inserted1 = 1;
@@ -464,9 +461,8 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
     gen->crank3->old_tip_receiver[0] = gen->crank3->old_block_builder[0]+1;
     gen->crank2->old_tip_receiver[0] = gen->crank2->old_block_builder[0]+1;
   }
-old_tr_done:
 
-  fd_bundle_crank_gen_pidx_t * old_bb_pidx;
+  fd_bundle_crank_gen_pidx_t * old_bb_pidx = pidx_map_query( gen->map, *old_tip_payment_config->block_builder, NULL );
   if( FD_UNLIKELY( payout_is_old_bb ) ) {
     if( FD_UNLIKELY( payout_is_old_tr ) ) {
       memset( gen->crank3->old_block_builder, (char)0xFE, 32UL );
@@ -476,10 +472,7 @@ old_tr_done:
       /* Index 12 holds the payout config address and is writable. */
       old_bb_pidx = payout_at_12;
     }
-    goto old_bb_done;
-  }
-  old_bb_pidx = pidx_map_query( gen->map, *old_tip_payment_config->block_builder, NULL );
-  if( FD_UNLIKELY( NULL==old_bb_pidx ) ) {
+  } else if( FD_UNLIKELY( NULL==old_bb_pidx ) ) {
     old_bb_pidx = pidx_map_insert( gen->map, *old_tip_payment_config->block_builder );
     old_bb_pidx->idx = 12UL;
     inserted2 = 1;
@@ -494,7 +487,6 @@ old_tr_done:
     gen->crank2->old_block_builder[2] = gen->crank2->old_tip_receiver[2]+1;
     if( FD_UNLIKELY( old_bb_pidx->idx==swap2_unused_idx ) ) old_bb_pidx = dummy1;
   }
-old_bb_done:
 
   if( FD_UNLIKELY( swap3 ) ) {
     uchar payout_idx = 20; /* absent: the program's own id */
