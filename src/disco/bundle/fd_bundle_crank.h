@@ -356,6 +356,8 @@ struct fd_bundle_crank_gen_private {
   uchar txn2[ sizeof(fd_txn_t)+4UL*sizeof(fd_txn_instr_t) ] __attribute__(( aligned( alignof(fd_txn_t) ) ));
   ulong configured_epoch;
 
+  uchar validator_payout_config[32];
+
   int   payout_config_logged;
 
   fd_bundle_crank_gen_pidx_t map[32];
