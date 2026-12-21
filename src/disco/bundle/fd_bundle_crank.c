@@ -273,8 +273,7 @@ fd_bundle_crank_gen_init( void                 * mem,
   pidx_map_insert( g->map, (fd_acct_addr_t){{ EXPAND_ARR32( g->crank3->memo_program,                    0 ) }} )->idx=18UL;
   pidx_map_insert( g->map, (fd_acct_addr_t){{ EXPAND_ARR32( g->crank3->tip_distribution_program,        0 ) }} )->idx=20UL;
 
-  g->configured_epoch      = ULONG_MAX;
-  g->payout_config_logged  = 0;
+  g->configured_epoch = ULONG_MAX;
   return g;
 }
 
@@ -301,12 +300,10 @@ void
 fd_bundle_crank_get_addresses( fd_bundle_crank_gen_t * gen,
                                ulong                   epoch,
                                fd_acct_addr_t        * out_tip_payment_config,
-                               fd_acct_addr_t        * out_tip_receiver,
-                               fd_acct_addr_t        * out_validator_payout_config ) {
+                               fd_acct_addr_t        * out_tip_receiver ) {
   if( FD_UNLIKELY( epoch!=gen->configured_epoch ) ) fd_bundle_crank_update_epoch( gen, epoch );
-  memcpy( out_tip_payment_config,      gen->crank3->tip_payment_program_config, 32UL );
-  memcpy( out_tip_receiver,            gen->crank3->new_tip_receiver,           32UL );
-  memcpy( out_validator_payout_config, gen->validator_payout_config,            32UL );
+  memcpy( out_tip_payment_config, gen->crank3->tip_payment_program_config, 32UL );
+  memcpy( out_tip_receiver,       gen->crank3->new_tip_receiver,           32UL );
 }
 
 ulong
@@ -315,7 +312,6 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
                           fd_acct_addr_t                       const  * new_block_builder,
                           fd_acct_addr_t                       const  * identity,
                           fd_acct_addr_t                       const  * tip_receiver_owner,
-                          fd_acct_addr_t                       const  * validator_payout_config_owner,
                           ulong                                         epoch,
                           ulong                                         block_builder_commission,
                           uchar                                       * out_payload,
@@ -347,9 +343,6 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
 
   int swap3 = !fd_memeq( tip_receiver_owner, gen->crank3->tip_distribution_program, sizeof(fd_acct_addr_t) );
 
-  int have_payout_config = fd_memeq( validator_payout_config_owner,
-                                     gen->crank3->tip_distribution_program, sizeof(fd_acct_addr_t) );
-
   if( FD_LIKELY( fd_memeq( old_tip_payment_config->tip_receiver,  gen->crank3->new_tip_receiver, 32UL ) &&
                  fd_memeq( old_tip_payment_config->block_builder, new_block_builder,             32UL ) &&
                  !swap3                                                                                 &&
@@ -365,16 +358,6 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
     memcpy( gen->crank3->old_tip_receiver,  old_tip_payment_config->tip_receiver,  32UL );
     memcpy( gen->crank3->old_block_builder, old_tip_payment_config->block_builder, 32UL );
     gen->crank3->change_block_builder.block_builder_commission_pct = block_builder_commission;
-
-    if( FD_UNLIKELY( have_payout_config && !gen->payout_config_logged ) ) {
-      gen->payout_config_logged = 1;
-      FD_BASE58_ENCODE_32_BYTES( gen->validator_payout_config, payout_b58 );
-      FD_LOG_INFO(( "Validator payout config %s exists on chain.  The tip distribution program now takes the "
-                    "merkle root upload authority and the validator commission from it, so "
-                    "[tiles.bundle] tip_distribution_authority and commission_bps no longer affect new tip "
-                    "distribution accounts.  Change them with update_validator_payout_config, signed by the "
-                    "vote account's authorized withdrawer.", payout_b58 ));
-    }
   } else {
     memcpy( gen->crank2->authorized_voter,  identity,                              32UL );
     memcpy( gen->crank2->new_block_builder, new_block_builder,                     32UL );
@@ -481,8 +464,7 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
       acct21[0] = (uchar)(gen->crank3->old_tip_receiver [0]+1);
       acct21[1] = (uchar)(gen->crank3->old_block_builder[1]+1);
     }
-    gen->crank3->init_tip_distribution_acct.acct_idx[5] =
-      (uchar)fd_ulong_if( have_payout_config, payout_idx, 20UL );
+    gen->crank3->init_tip_distribution_acct.acct_idx[5] = (uchar)payout_idx;
   }
 
   gen->crank3->change_tip_receiver.acct_idx [1] = (uchar)(old_tr_pidx->idx);

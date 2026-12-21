@@ -1513,14 +1513,12 @@ prepare_leader_bank( fd_replay_tile_t *        ctx,
   fd_bank_t * bank = ctx->leader_bank;
 
   fd_bundle_crank_tip_payment_config_t config[1] = { 0 };
-  fd_pubkey_t tip_receiver_owner            = {0};
-  fd_pubkey_t validator_payout_config_owner = {0};
+  fd_pubkey_t tip_receiver_owner = {0};
 
   if( FD_UNLIKELY( ctx->bundle.enabled ) ) {
     fd_acct_addr_t tip_payment_config[1];
     fd_acct_addr_t tip_receiver[1];
-    fd_acct_addr_t validator_payout_config[1];
-    fd_bundle_crank_get_addresses( ctx->bundle.gen, bank->f.epoch, tip_payment_config, tip_receiver, validator_payout_config );
+    fd_bundle_crank_get_addresses( ctx->bundle.gen, bank->f.epoch, tip_payment_config, tip_receiver );
 
     fd_acc_t tip_config_acc = fd_accdb_read_one( ctx->accdb, bank->accdb_fork_id, tip_payment_config->b );
     if( FD_UNLIKELY( !tip_config_acc.lamports ) ) {
@@ -1542,15 +1540,6 @@ prepare_leader_bank( fd_replay_tile_t *        ctx,
       fd_memcpy( tip_receiver_owner.uc, tip_receiver_acc.owner, 32UL );
     }
     fd_accdb_unread_one( ctx->accdb, &tip_receiver_acc );
-
-    if( FD_UNLIKELY( !fd_memeq( tip_receiver_owner.uc,
-                                ctx->bundle.gen->crank3->tip_distribution_program, 32UL ) ) ) {
-      fd_acc_t payout_config_acc = fd_accdb_read_one( ctx->accdb, bank->accdb_fork_id, validator_payout_config->b );
-      if( FD_LIKELY( payout_config_acc.lamports ) ) {
-        fd_memcpy( validator_payout_config_owner.uc, payout_config_acc.owner, 32UL );
-      }
-      fd_accdb_unread_one( ctx->accdb, &payout_config_acc );
-    }
   }
 
   msg->slot                = slot;
@@ -1569,9 +1558,8 @@ prepare_leader_bank( fd_replay_tile_t *        ctx,
   msg->ticks_per_slot      = bank->f.ticks_per_slot;
   msg->tick_duration_ns    = bank->f.slot_params.ns_per_slot_adjusted/msg->ticks_per_slot;
   msg->bundle->config[0]   = config[0];
-  memcpy( msg->bundle->last_blockhash,                bank->f.poh.hash,                 sizeof(fd_hash_t)   );
-  memcpy( msg->bundle->tip_receiver_owner,            tip_receiver_owner.uc,            sizeof(fd_pubkey_t) );
-  memcpy( msg->bundle->validator_payout_config_owner, validator_payout_config_owner.uc, sizeof(fd_pubkey_t) );
+  memcpy( msg->bundle->last_blockhash,     bank->f.poh.hash,      sizeof(fd_hash_t)   );
+  memcpy( msg->bundle->tip_receiver_owner, tip_receiver_owner.uc, sizeof(fd_pubkey_t) );
 
   msg->max_microblocks_in_slot = FD_POH_ALPENGLOW_MAX_MICROBLOCKS_PER_SLOT;
   msg->parent_unconfirmed      = ctx->leader_parent_unconfirmed;

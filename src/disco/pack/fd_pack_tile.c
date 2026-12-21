@@ -410,7 +410,6 @@ typedef struct {
     fd_acct_addr_t        identity_pubkey[1];
     fd_bundle_crank_gen_t gen[1];
     fd_acct_addr_t        tip_receiver_owner[1];
-    fd_acct_addr_t        validator_payout_config_owner[1];
     ulong                 epoch;
     fd_bundle_crank_tip_payment_config_t prev_config[1]; /* as of start of slot, then updated */
     uchar                 recent_blockhash[32];
@@ -901,8 +900,8 @@ after_credit_impl( fd_pack_ctx_t * ctx, fd_stem_context_t * stem, int * charge_b
       fd_txn_e_t * const * bundle = fd_pack_insert_bundle_init( ctx->pack, _bundle, 1UL );
 
       ulong txn_sz = fd_bundle_crank_generate( ctx->crank->gen, ctx->crank->prev_config, top_meta->commission_pubkey,
-          ctx->crank->identity_pubkey, ctx->crank->tip_receiver_owner, ctx->crank->validator_payout_config_owner,
-          ctx->crank->epoch, top_meta->commission, bundle[0]->txnp->payload, TXN( bundle[0]->txnp ) );
+          ctx->crank->identity_pubkey, ctx->crank->tip_receiver_owner, ctx->crank->epoch, top_meta->commission,
+          bundle[0]->txnp->payload, TXN( bundle[0]->txnp ) );
 
       if( FD_LIKELY( txn_sz==0UL ) ) { /* Everything in good shape! */
         fd_pack_insert_bundle_cancel( ctx->pack, bundle, 1UL );
@@ -1382,9 +1381,8 @@ begin_slot( fd_pack_ctx_t * ctx,
        old values aren't really useful either. */
     ctx->crank->epoch = ctx->_became_leader->epoch;
     *(ctx->crank->prev_config) = *(ctx->_became_leader->bundle->config);
-    memcpy( ctx->crank->recent_blockhash,              ctx->_became_leader->bundle->last_blockhash,                32UL );
-    memcpy( ctx->crank->tip_receiver_owner,            ctx->_became_leader->bundle->tip_receiver_owner,            32UL );
-    memcpy( ctx->crank->validator_payout_config_owner, ctx->_became_leader->bundle->validator_payout_config_owner, 32UL );
+    memcpy( ctx->crank->recent_blockhash,   ctx->_became_leader->bundle->last_blockhash,     32UL );
+    memcpy( ctx->crank->tip_receiver_owner, ctx->_became_leader->bundle->tip_receiver_owner, 32UL );
   }
 
   FD_LOG_INFO(( "pack_became_leader(slot=%lu,ends_at=%ld,resume=%d)", ctx->leader_slot, ctx->_became_leader->slot_end_ns, resume ));
@@ -1678,10 +1676,9 @@ unprivileged_init( fd_topo_t const *      topo,
     ctx->crank->prev_config->tip_receiver->b[1]  = 1;
     ctx->crank->prev_config->block_builder->b[2] = 1;
 
-    memset( ctx->crank->tip_receiver_owner,            '\0', 32UL );
-    memset( ctx->crank->validator_payout_config_owner, '\0', 32UL );
-    memset( ctx->crank->recent_blockhash,              '\0', 32UL );
-    memset( ctx->crank->last_sig,                      '\0', 64UL );
+    memset( ctx->crank->tip_receiver_owner, '\0', 32UL );
+    memset( ctx->crank->recent_blockhash,   '\0', 32UL );
+    memset( ctx->crank->last_sig,           '\0', 64UL );
     ctx->crank->ib_inserted    = 0;
     ctx->crank->epoch          = 0UL;
     ctx->crank->keyswitch = fd_keyswitch_join( fd_topo_obj_laddr( topo, tile->id_keyswitch_obj_id ) );

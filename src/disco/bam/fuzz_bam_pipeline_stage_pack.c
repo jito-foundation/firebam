@@ -300,10 +300,6 @@ bam_fuzz_pack_set_leader_slot( bam_fuzz_pack_t *             h,
     if( became->epoch==h->chain_tip_receiver_epoch ) {
       FD_TEST( fd_base58_decode_32( BAM_FUZZ_TIP_DISTRIBUTION_PROGRAM, became->bundle->tip_receiver_owner ) );
     }
-    /* validator_payout_config_owner stays zeroed by the memset above,
-       the system program convention for an account that does not
-       exist: this chain never creates a payout config, so the crank
-       passes the payout terms in the instruction data. */
   }
 
   during_frag( h->ctx, BAM_FUZZ_PACK_IN_REPLAY_IDX, h->leader_seq, REPLAY_SIG_BECAME_LEADER, h->leader_in_chunk, sizeof(fd_became_leader_t), 0UL );

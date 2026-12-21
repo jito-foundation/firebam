@@ -71,13 +71,12 @@ crank_generate_and_test( fd_bundle_crank_gen_t                       * gen,
                          fd_acct_addr_t                       const  * new_block_builder,
                          fd_acct_addr_t                       const  * identity,
                          fd_acct_addr_t                       const  * tip_receiver_owner,
-                         fd_acct_addr_t                       const  * validator_payout_config_owner,
                          ulong                                         epoch,
                          ulong                                         block_builder_commission,
                          uchar                                       * out_payload,
                          fd_txn_t                                    * out_txn ) {
   ulong retval = fd_bundle_crank_generate( gen, old_tip_payment_config, new_block_builder, identity, tip_receiver_owner,
-                                           validator_payout_config_owner, epoch, block_builder_commission, out_payload, out_txn );
+                                           epoch, block_builder_commission, out_payload, out_txn );
   if( FD_LIKELY( retval==FD_BUNDLE_CRANK_2_SZ ) ) {
     for( ulong i=0UL; i<retval; i++ ) FD_TEST( (out_payload[i]&fd_bundle_crank_2_mask[i])==fd_bundle_crank_2_vals[i] );
   }
@@ -96,11 +95,10 @@ test_repro_onchain( void ) {
                                _3iPuTgpWaaC6jYEY7kd993QBthGsQTK3yPCrNJyPMhCD, _GZctHpWXmsZC1YHACTGGcHhYxjdRqQvTpYkb9LMvxDib,
                                "NONE",
                                0UL );
-  fd_acct_addr_t tip_payment_config    [1];
-  fd_acct_addr_t tip_receiver          [1];
-  fd_acct_addr_t validator_payout_config[1];
+  fd_acct_addr_t tip_payment_config[1];
+  fd_acct_addr_t tip_receiver      [1];
 
-  fd_bundle_crank_get_addresses( g, 740UL, tip_payment_config, tip_receiver, validator_payout_config );
+  fd_bundle_crank_get_addresses( g, 740UL, tip_payment_config, tip_receiver );
   FD_TEST( fd_memeq( tip_payment_config, _HgzT81VF1xZ3FT9Eq1pHhea7Wcfq2bv4tWTP3VvJ8Y9D, 32UL ) );
   FD_TEST( fd_memeq( tip_receiver,       _G8RaABmvrvNCcGu41NV5oKjCfHeBv1zNn58dFcZzyRRw, 32UL ) );
 
@@ -119,7 +117,7 @@ test_repro_onchain( void ) {
   fd_txn_t * txn_2ni = (fd_txn_t *)_txn_2ni;
 
   ulong sz = crank_generate_and_test( g, old_tip_payment_config, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
-      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn );
+      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn );
   FD_TEST( sz==sizeof(fd_bundle_crank_2_t) );
   /* The transactions are not necessarily byte-for-byte identical,
      but they should be effectively identical */
@@ -177,7 +175,7 @@ check_duplicates( fd_bundle_crank_gen_t * g,
   fd_txn_t * txn = (fd_txn_t *)_txn;
 
   ulong sz = crank_generate_and_test( g, old_tip_payment_config, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
-      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn );
+      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn );
 
   FD_TEST( sz==sizeof(fd_bundle_crank_2_t) );
 
@@ -258,37 +256,37 @@ test_crank_cnt( void ) {
 
   memset( tip_payment_config->tip_receiver, 0, sizeof(fd_acct_addr_t) );
   FD_TEST( ULONG_MAX==crank_generate_and_test( g, tip_payment_config, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
-      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
+      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
   *tip_payment_config->tip_receiver = old_tip_receiver;
 
   memset( tip_payment_config->block_builder, 0, sizeof(fd_acct_addr_t) );
   FD_TEST( ULONG_MAX==crank_generate_and_test( g, tip_payment_config, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
-      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
+      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
   *tip_payment_config->block_builder = old_block_builder;
 
   fd_acct_addr_t uncreated[1] = {{{ 0 }}};
   FD_TEST( sizeof(fd_bundle_crank_3_t)==crank_generate_and_test( g, tip_payment_config, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
-      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, uncreated, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
+      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, uncreated, 740UL, 5UL, payload, txn ) );
   FD_TEST( 0UL==crank_generate_and_test( g, tip_payment_config, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
-      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
+      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
 
   tip_payment_config->commission_pct++;
   FD_TEST( sizeof(fd_bundle_crank_2_t)==crank_generate_and_test( g, tip_payment_config, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
-      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
+      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
   tip_payment_config->commission_pct--;
 
   tip_payment_config->tip_receiver->b[1]++;
   FD_TEST( sizeof(fd_bundle_crank_2_t)==crank_generate_and_test( g, tip_payment_config, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
-      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
+      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
   tip_payment_config->tip_receiver->b[1]--;
 
   tip_payment_config->block_builder->b[2]++;
   FD_TEST( sizeof(fd_bundle_crank_2_t)==crank_generate_and_test( g, tip_payment_config, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
-      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
+      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
   tip_payment_config->block_builder->b[2]--;
 
   FD_TEST( 0UL==crank_generate_and_test( g, tip_payment_config, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
-      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
+      _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, txn ) );
 }
 
 static void
@@ -562,12 +560,12 @@ test_zero_builder( void ) {
        before changing either templates/map or caller-owned outputs. */
     FD_TEST( g->configured_epoch!=740UL );
     FD_TEST( fd_bundle_crank_generate( g, old, zero, _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji,
-                                      owner, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, (fd_txn_t *)txn_buf )==ULONG_MAX );
+                                      owner, 740UL, 5UL, payload, (fd_txn_t *)txn_buf )==ULONG_MAX );
     FD_TEST( fd_memeq( before, g, sizeof(g) ) );
     for( ulong i=0UL; i<sizeof(payload); i++ ) FD_TEST( payload[i]==0xa5 );
     for( ulong i=0UL; i<sizeof(txn_buf); i++ ) FD_TEST( txn_buf[i]==0xa5 );
     ulong sz = crank_generate_and_test( g, old, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
-        _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, owner, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, 740UL, 5UL, payload, (fd_txn_t *)txn_buf );
+        _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, owner, 740UL, 5UL, payload, (fd_txn_t *)txn_buf );
     FD_TEST( sz==(swap3 ? FD_BUNDLE_CRANK_3_SZ : FD_BUNDLE_CRANK_2_SZ) );
   }
 }
