@@ -7,6 +7,8 @@ int test_bundle_crank_upstream_main( int argc, char ** argv );
 #include "../bundle/test_bundle_crank.c"
 #undef main
 
+FD_STATIC_ASSERT( offsetof(fd_bundle_crank_3_t, init_tip_distribution_acct.acct_idx[5] )==FD_BUNDLE_CRANK_PAYOUT_CFG_IDX_OFFSET, crank );
+
 /* The validator payout config (jito-programs#174) is a required account
    of the initialize tip distribution account instruction: the program
    takes the Merkle root upload authority and the validator commission

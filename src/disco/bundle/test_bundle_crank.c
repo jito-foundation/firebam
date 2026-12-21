@@ -23,7 +23,6 @@ FD_STATIC_ASSERT( offsetof(fd_bundle_crank_3_t, authorized_voter         )==FD_B
 FD_STATIC_ASSERT( offsetof(fd_bundle_crank_2_t, tip_payment_program      )==FD_BUNDLE_CRANK_TIP_PAYMENT_OFFSET,      crank );
 FD_STATIC_ASSERT( offsetof(fd_bundle_crank_3_t, tip_payment_program      )==FD_BUNDLE_CRANK_TIP_PAYMENT_OFFSET,      crank );
 FD_STATIC_ASSERT( offsetof(fd_bundle_crank_3_t, tip_distribution_program )==FD_BUNDLE_CRANK_TIP_DISTRIBUTION_OFFSET, crank );
-FD_STATIC_ASSERT( offsetof(fd_bundle_crank_3_t, init_tip_distribution_acct.acct_idx[5] )==FD_BUNDLE_CRANK_PAYOUT_CFG_IDX_OFFSET, crank );
 
 fd_acct_addr_t _3iPuTgpWaaC6jYEY7kd993QBthGsQTK3yPCrNJyPMhCD[1] = {{ .b={
             0x28,0x52,0x15,0xd0,0x34,0x59,0xfa,0xc3,0xaf,0xa0,0xa5,0x52,0xcf,0x8c,0xbb,0x79,
