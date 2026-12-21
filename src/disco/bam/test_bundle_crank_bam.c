@@ -92,13 +92,18 @@ test_payout_config_collision( void ) {
   fd_rng_t _rng[1];
   fd_rng_t * rng = fd_rng_join( fd_rng_new( _rng, 3U, 7UL ) );
 
-  /* collide: bit 0 old tip receiver, bit 1 old block builder.
-     other: what the non-colliding one is set to, including the
-     filler constant. */
   for( int collide=0; collide<4; collide++ ) {
-    for( int other=0; other<2; other++ ) {
-      fd_acct_addr_t const * plain_tr = other ? filler : _GiLHMES95axFbFX7ogCTwL6QQ1uqspajz9SHMpt5dCGh;
-      fd_acct_addr_t const * plain_bb = other ? filler : _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY;
+    for( int other=0; other<2+2*256; other++ ) {
+      fd_acct_addr_t probe[1];
+      fd_acct_addr_t const * plain_tr = _GiLHMES95axFbFX7ogCTwL6QQ1uqspajz9SHMpt5dCGh;
+      fd_acct_addr_t const * plain_bb = _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY;
+      if( other==1 ) { plain_tr = filler; plain_bb = filler; }
+      else if( other>=2 ) {
+        /* 0xDD..DD with byte 0 or byte 1 swept over every value */
+        fd_memcpy( probe->b, filler->b, 32UL );
+        probe->b[ (other-2)/256 ] = (uchar)((other-2)%256);
+        plain_tr = probe; plain_bb = probe;
+      }
 
       fd_bundle_crank_tip_payment_config_t old[1] = {{ .discriminator = 0x82ccfa1ee0aa0c9bUL }};
       fd_memcpy( old->tip_receiver,  (collide&1) ? payout_config->b : plain_tr->b, 32UL );
@@ -140,6 +145,48 @@ test_payout_config_collision( void ) {
       FD_TEST( !fd_chkdup_check( chkdup, addr, fd_txn_account_cnt( txn, FD_TXN_ACCT_CAT_ALL ), NULL, 0UL ) );
     }
   }
+
+  do {
+    uchar payload[FD_TXN_MTU];
+    uchar txn_buf[FD_TXN_MAX_SZ] __attribute__((aligned(8)));
+    fd_txn_t * txn = (fd_txn_t *)txn_buf;
+    fd_acct_addr_t uncreated[1] = {{{ 0 }}};
+
+    fd_bundle_crank_tip_payment_config_t aliased[1] = {{ .discriminator = 0x82ccfa1ee0aa0c9bUL }};
+    fd_memcpy( aliased->tip_receiver,  payout_config->b, 32UL );
+    fd_memcpy( aliased->block_builder, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY, 32UL );
+    aliased->commission_pct = 5UL;
+    FD_TEST( FD_BUNDLE_CRANK_3_SZ==crank_generate_and_test( g, aliased, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
+        _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, uncreated, 740UL, 5UL, payload, txn ) );
+    FD_TEST( payload[ FD_BUNDLE_CRANK_PAYOUT_CFG_IDX_OFFSET ]==11 );
+
+    fd_bundle_crank_tip_payment_config_t plain[1] = {{ .discriminator = 0x82ccfa1ee0aa0c9bUL }};
+    fd_memcpy( plain->tip_receiver,  _GiLHMES95axFbFX7ogCTwL6QQ1uqspajz9SHMpt5dCGh, 32UL );
+    fd_memcpy( plain->block_builder, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY, 32UL );
+    plain->commission_pct = 5UL;
+    ulong sz = crank_generate_and_test( g, plain, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY,
+        _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, uncreated, 740UL, 5UL, payload, txn );
+    FD_TEST( sz==FD_BUNDLE_CRANK_3_SZ );
+    fd_acct_addr_t const * addr = fd_txn_get_acct_addrs( txn, payload );
+    uchar pay = payload[ txn->instr[1].acct_off + 5UL ];
+    FD_TEST( pay==21 );
+    FD_TEST( fd_memeq( addr+pay, payout_config->b, 32UL ) );
+    FD_TEST( fd_memeq( addr+21,  payout_config->b, 32UL ) );
+  } while( 0 );
+
+  do {
+    uchar payload[FD_TXN_MTU];
+    uchar txn_buf[FD_TXN_MAX_SZ] __attribute__((aligned(8)));
+    fd_txn_t * txn = (fd_txn_t *)txn_buf;
+    fd_acct_addr_t uncreated[1] = {{{ 0 }}};
+    fd_bundle_crank_tip_payment_config_t old[1] = {{ .discriminator = 0x82ccfa1ee0aa0c9bUL }};
+    fd_memcpy( old->tip_receiver,  _GiLHMES95axFbFX7ogCTwL6QQ1uqspajz9SHMpt5dCGh, 32UL );
+    fd_memcpy( old->block_builder, _feeywn2ffX8DivmRvBJ9i9YZnss7WBouTmujfQcEdeY, 32UL );
+    old->commission_pct = 5UL;
+    FD_TEST( ULONG_MAX==fd_bundle_crank_generate( g, old, payout_config,
+        _GwHH8ciFhR8vejWCqmg8FWZUCNtubPY2esALvy5tBvji, uncreated, 740UL, 5UL, payload, txn ) );
+  } while( 0 );
+
   fd_rng_delete( fd_rng_leave( rng ) );
 
   /* The generator derives the payout config once in _init, so a
