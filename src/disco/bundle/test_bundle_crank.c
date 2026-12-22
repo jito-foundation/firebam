@@ -74,7 +74,8 @@ crank_generate_and_test( fd_bundle_crank_gen_t                       * gen,
                          ulong                                         block_builder_commission,
                          uchar                                       * out_payload,
                          fd_txn_t                                    * out_txn ) {
-  ulong retval = fd_bundle_crank_generate( gen, old_tip_payment_config, new_block_builder, identity, tip_receiver_owner, epoch, block_builder_commission, out_payload, out_txn );
+  ulong retval = fd_bundle_crank_generate( gen, old_tip_payment_config, new_block_builder, identity, tip_receiver_owner,
+                                           epoch, block_builder_commission, out_payload, out_txn );
   if( FD_LIKELY( retval==FD_BUNDLE_CRANK_2_SZ ) ) {
     for( ulong i=0UL; i<retval; i++ ) FD_TEST( (out_payload[i]&fd_bundle_crank_2_mask[i])==fd_bundle_crank_2_vals[i] );
   }
@@ -300,8 +301,8 @@ test_masks( void ) {
     .sig_cnt         =  1,
     ._sig_cnt        =  1,
     .ro_signed_cnt   =  0,
-    .ro_unsigned_cnt =  5,
-    .acct_addr_cnt   = 21,
+    .ro_unsigned_cnt =  6,
+    .acct_addr_cnt   = 22,
 
     .system_program         = { SYS_PROG_ID            },
     .compute_budget_program = { COMPUTE_BUDGET_PROG_ID },
@@ -318,8 +319,8 @@ test_masks( void ) {
 
     .init_tip_distribution_acct = {
         .prog_id = 20,
-        .acct_cnt = 5,
-        .acct_idx = { 9, 13, 15, 0, 19 },
+        .acct_cnt = 6,
+        .acct_idx = { 9, 13, 15, 0, 19, 0 },
         .data_sz = 43,
         .ix_discriminator = { FD_BUNDLE_CRANK_DISC_INIT_TIP_DISTR },
     },
@@ -372,7 +373,7 @@ test_masks( void ) {
     .init_tip_distribution_acct = {
         .prog_id = 0xFF,
         .acct_cnt = 0xFF,
-        .acct_idx = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF },
+        .acct_idx = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0 },
         .data_sz = 0xFF,
         .ix_discriminator = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF },
     },

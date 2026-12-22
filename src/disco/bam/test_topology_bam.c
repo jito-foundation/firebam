@@ -188,18 +188,21 @@ test_generated_crank_authorization( fd_topo_tile_t const * pack,
   fd_memcpy( authority.identity_pubkey, identity.b, 32UL );
   fd_memcpy( authority.tip_distribution_program, sign->sign.bundle.tip_distribution_program_addr, 32UL );
   fd_memcpy( authority.tip_payment_program,      sign->sign.bundle.tip_payment_program_addr,      32UL );
-  for( int create=0; create<2; create++ ) {
+  for( int i=0; i<4; i++ ) {
+    int create = i&1, payout = i>>1;
     fd_bundle_crank_gen_t gen[1];
     FD_TEST( fd_bundle_crank_gen_init( gen, &tip_distribution, &tip_payment, &vote,
                                       &merkle_authority, "NONE", pack->pack.bundle.commission_bps ) );
     fd_bundle_crank_tip_payment_config_t old = { .discriminator=0x82ccfa1ee0aa0c9bUL };
     old.tip_receiver->b[0] = 9;
     old.block_builder->b[0] = 10;
-    fd_acct_addr_t owner = create ? (fd_acct_addr_t){ .b={0} } : tip_distribution;
+    fd_acct_addr_t none = { .b={0} };
+    fd_acct_addr_t owner = create ? none : tip_distribution;
+    fd_acct_addr_t payout_owner = payout ? tip_distribution : none;
     uchar payload[FD_TXN_MTU];
     uchar txn_buf[FD_TXN_MAX_SZ] __attribute__((aligned(8)));
     fd_txn_t * txn = (fd_txn_t *)txn_buf;
-    ulong payload_sz = fd_bundle_crank_generate( gen, &old, &builder, &identity, &owner,
+    ulong payload_sz = fd_bundle_crank_generate( gen, &old, &builder, &identity, &owner, &payout_owner,
                                                 740UL, 19UL, payload, txn );
     FD_TEST( payload_sz==(create ? FD_BUNDLE_CRANK_3_SZ : FD_BUNDLE_CRANK_2_SZ) );
     FD_TEST( txn->signature_cnt==1U && txn->message_off==65U );
@@ -214,9 +217,22 @@ test_generated_crank_authorization( fd_topo_tile_t const * pack,
     bad[1].tip_payment_program[0] ^= 1U;
     bad[2].tip_distribution_program[0] ^= 1U;
     /* Only the create-account crank invokes the distribution program. */
-    for( ulong i=0UL; i<(create ? 3UL : 2UL); i++ )
-      FD_TEST( !fd_keyguard_payload_authorize( &bad[i], message, message_sz,
+    for( ulong j=0UL; j<(create ? 3UL : 2UL); j++ )
+      FD_TEST( !fd_keyguard_payload_authorize( &bad[j], message, message_sz,
                                                FD_KEYGUARD_ROLE_BUNDLE_CRANK, FD_KEYGUARD_SIGN_TYPE_ED25519 ) );
+
+    if( FD_UNLIKELY( create ) ) {
+      uchar bad_payload[FD_TXN_MTU];
+      fd_memcpy( bad_payload, payload, payload_sz );
+      uchar * idx = bad_payload+FD_BUNDLE_CRANK_PAYOUT_CFG_IDX_OFFSET;
+      FD_TEST( *idx==(payout ? 21 : 20) );
+      for( uchar v=0; v<22; v++ ) {
+        if( v==11 || v==12 || v==20 || v==21 ) continue;
+        *idx = v;
+        FD_TEST( !fd_keyguard_payload_authorize( &authority, bad_payload+txn->message_off, message_sz,
+                                                 FD_KEYGUARD_ROLE_BUNDLE_CRANK, FD_KEYGUARD_SIGN_TYPE_ED25519 ) );
+      }
+    }
   }
 }
 

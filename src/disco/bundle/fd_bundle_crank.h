@@ -106,7 +106,11 @@ typedef struct fd_bundle_crank_tip_payment_config fd_bundle_crank_tip_payment_co
    owner for accounts that don't exist is the system program (111..1).
    The only other acceptable answer is the tip distribution program
    (since it's a PDA of the tip distribution acct, no other program can
-   create it).  epoch is the epoch number of the slot in which the
+   create it).  The create transaction always passes this validator's
+   payout config account, whose address _init() derives; the tip
+   distribution program requires it and takes the Merkle root upload
+   authority and the validator commission from it.  epoch is the epoch
+   number of the slot in which the
    transaction will be submitted.  block_builder_commission is the block
    builder's commission (in percentage points, not basis points like the
    validator's tip commission!).  This commission also typically comes
@@ -171,8 +175,8 @@ struct __attribute__((packed)) fd_bundle_crank_3 {
   uchar signature[64];
   uchar _sig_cnt; /* = 1 */
   uchar ro_signed_cnt; /* = 0 */
-  uchar ro_unsigned_cnt; /* = 5 */
-  uchar acct_addr_cnt; /* = 21 */
+  uchar ro_unsigned_cnt; /* = 6 */
+  uchar acct_addr_cnt; /* = 22 */
 
   /* Writable signers */
   /* 0 */   uchar authorized_voter[32];
@@ -193,6 +197,7 @@ struct __attribute__((packed)) fd_bundle_crank_3 {
   /* 18  */ uchar memo_program[32];
   /* 19  */ uchar system_program[32];
   /* 20  */ uchar tip_distribution_program[32];
+  /* 21  */ uchar validator_payout_config[32];
 
   uchar recent_blockhash[32];
   uchar instr_cnt; /* = 5 */
@@ -209,8 +214,8 @@ struct __attribute__((packed)) fd_bundle_crank_3 {
   /* Initialize Tip Distribution Account */
   struct __attribute__((packed)) {
   uchar prog_id; /* = 20 */
-  uchar acct_cnt; /* = 5 */
-  uchar acct_idx[5]; /* = { 9, 13, 15, 0, 19} */
+  uchar acct_cnt; /* = 6 */
+  uchar acct_idx[6];
   uchar data_sz; /* = 43 */
   uchar ix_discriminator[8]; /* = {78 bf 19 b6 6f 31 b3 37} */
   uchar merkle_root_upload_authority[32];
@@ -332,6 +337,8 @@ struct fd_bundle_crank_gen_private {
   uchar txn3[ sizeof(fd_txn_t)+5UL*sizeof(fd_txn_instr_t) ] __attribute__(( aligned( alignof(fd_txn_t) ) ));
   uchar txn2[ sizeof(fd_txn_t)+4UL*sizeof(fd_txn_instr_t) ] __attribute__(( aligned( alignof(fd_txn_t) ) ));
   ulong configured_epoch;
+
+  uchar validator_payout_config[32];
 
   fd_bundle_crank_gen_pidx_t map[32];
 };
