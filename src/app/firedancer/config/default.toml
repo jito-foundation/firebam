@@ -1751,13 +1751,13 @@ telemetry = true
         # A URL with a path, such as "https://registry.example/v1/nodes",
         # is a registry: a list of BAM nodes in the format jito-solana
         # reads.  The list is fetched every 30 to 60 seconds, or every 2
-        # seconds while BAM is not connected.  Each listed node is timed
-        # with three GetBuilderConfig calls, and the fastest one that
-        # answers within 30 ms is dialed.  If it has no healthy session
-        # after 20 seconds, the next fastest is dialed.  A healthy
-        # session is kept even after its node leaves the list.  Nodes
-        # are dialed over TLS by IP address.  `get-bam` shows the node in
-        # use.
+        # seconds while BAM is not connected and this validator has a
+        # leader slot this epoch.  Each listed node is timed with three
+        # GetBuilderConfig calls, and the fastest one that answers within
+        # 30 ms is dialed.  If it has no healthy session after 20
+        # seconds, the next fastest is dialed.  A healthy session is kept
+        # even after its node leaves the list.  Nodes are dialed over TLS
+        # by IP address.  `get-bam` shows the node in use.
         #
         # A node URL on a Jito BAM DNS name, such as
         # "http://mainnet.bam.jito.wtf:50055" or
