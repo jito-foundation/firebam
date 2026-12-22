@@ -34,7 +34,7 @@ static const fd_bundle_crank_3_t fd_bundle_crank_3_base[1] = {{
     .init_tip_distribution_acct = {
         .prog_id = 20,
         .acct_cnt = 6,
-        .acct_idx = { 9, 13, 15, 0, 19, 20 },
+        .acct_idx = { 9, 13, 15, 0, 19, 21 },
         .data_sz = 43,
         .ix_discriminator = { FD_BUNDLE_CRANK_DISC_INIT_TIP_DISTR },
     },

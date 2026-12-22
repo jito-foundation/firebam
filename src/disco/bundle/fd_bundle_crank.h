@@ -215,10 +215,6 @@ struct __attribute__((packed)) fd_bundle_crank_3 {
   struct __attribute__((packed)) {
   uchar prog_id; /* = 20 */
   uchar acct_cnt; /* = 6 */
-  /* = { 9, 13, 15, 0, 19, 21 } when the payout config exists.  That
-     last account is optional on chain, and Anchor spells an absent
-     optional account as the program's own id, so the last index is 20
-     (tip_distribution_program) instead when it does not exist. */
   uchar acct_idx[6];
   uchar data_sz; /* = 43 */
   uchar ix_discriminator[8]; /* = {78 bf 19 b6 6f 31 b3 37} */
