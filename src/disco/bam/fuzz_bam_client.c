@@ -640,6 +640,7 @@ bam_fuzz_exercise_outbound( fd_bam_tile_t * ctx,
     .slot                    = (ulong)( size>2 ? data[2] : 0U ),
     .tick                    = (ushort)( size>3 ? data[3] : 0U ),
     .slot_cu_budget_remaining = (uint)( size>4 ? data[4] : 0U ),
+    .slot_end_ns             = size>5 ? now + (long)data[5]*(long)1e6 : 0L,
   };
   ctx->bam_leader_pending = 1U;
 

@@ -600,7 +600,7 @@ fd_bam_leader_state_suppress_reason_cstr( uint reason ) {
 FD_FN_CONST static inline uint
 fd_bam_slot_tail_remaining_us( long slot_end_ns,
                                long now_ns ) {
-  long left_us = ( slot_end_ns - now_ns )/1000L;
+  long left_us = fd_long_sat_sub( slot_end_ns, now_ns )/1000L;
   return left_us<FD_BAM_SLOT_TAIL_REMAINING_MIN_US ? 0U
        : (uint)fd_long_min( left_us, FD_BAM_SLOT_TAIL_REMAINING_MAX_US );
 }

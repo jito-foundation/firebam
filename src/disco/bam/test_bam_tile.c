@@ -5139,6 +5139,8 @@ test_bam_slot_tail_remaining_us( void ) {
   FD_TEST( fd_bam_slot_tail_remaining_us( now + 500000L,     now )==0U      );
   FD_TEST( fd_bam_slot_tail_remaining_us( now - 1L,          now )==0U      );
   FD_TEST( fd_bam_slot_tail_remaining_us( 0L,                now )==0U      );
+  FD_TEST( fd_bam_slot_tail_remaining_us( LONG_MIN,          now )==0U      );
+  FD_TEST( fd_bam_slot_tail_remaining_us( LONG_MAX,          now )==100000U );
 }
 
 /* Codes the node treats differently must match jito-solana: an unsupported
