@@ -3932,6 +3932,87 @@ test_pack_callbacks_insert_block_engine_bundle( test_pack_callbacks_t * e,
   }
 }
 
+/* BAM work and the tip crank wait while the parent is unconfirmed, then
+   run once, on the bank that stays, or are answered if the slot is given
+   up.  Without the BAM override, bundles still run on an unconfirmed
+   parent, as upstream. */
+static void
+test_pack_tile_bam_waits_for_confirmed_parent( void ) {
+  for( int crank=0; crank<2; crank++ ) {
+    for( int path=0; path<3; path++ ) { /* confirm, switch parent, abandon */
+      test_pack_callbacks_t e[1];
+      fd_pack_ctx_t * ctx = test_pack_callbacks_new( e, FD_PACK_STRATEGY_BALANCED );
+      if( crank ) { /* the builder changed, so BAM work needs an initializer first */
+        test_pack_callbacks_crank( e, 0x41 );
+        test_pack_callbacks_builder_fill( e, 0x42, 2U );
+      }
+      test_pack_callbacks_leader_on( e, 104UL, 1 );
+      test_pack_callbacks_insert( e, 83U, 104UL, 1 );
+      test_pack_callbacks_insert( e, 84U, 104UL, 0 );
+      ulong results = test_pack_tile_result_cnt( e->h );
+      test_pack_callbacks_steps( e, 64UL );
+      FD_TEST( ctx->slot_parent_unconfirmed && ctx->bam_work_cnt==2UL );
+      FD_TEST( !test_pack_callbacks_dispatch_count( e ) && !ctx->crank->ib_inserted );
+
+      ulong bank_seq = ctx->leader_bank_seq;
+      if( path==0 ) {
+        fd_replay_confirm_parent_t confirm = { .slot=104UL };
+        test_pack_callbacks_replay( e, REPLAY_SIG_CONFIRM_PARENT, &confirm, sizeof(confirm) );
+      } else if( path==1 ) {
+        fd_replay_update_parent_t update = { .slot=104UL, .parent_slot=102UL, .slot_end_ns=fd_log_wallclock()+(long)3600e9 };
+        test_pack_callbacks_replay( e, REPLAY_SIG_UPDATE_PARENT, &update, sizeof(update) );
+        test_pack_callbacks_step( e ); /* the execles are idle: PACK_UPDATE_PARENT */
+        fd_became_leader_t bank = *ctx->_became_leader;
+        bank.bank_seq = bank_seq = 2104UL;
+        bank.parent_unconfirmed  = 0;
+        bank.slot_end_ns         = fd_log_wallclock()+(long)3600e9;
+        test_pack_callbacks_replay( e, REPLAY_SIG_UPDATE_PARENT_BANK, &bank, sizeof(bank) );
+        test_pack_callbacks_step( e ); /* resumes on the new bank */
+        if( !crank ) fd_pack_set_initializer_bundles_ready( ctx->pack );
+      } else {
+        fd_replay_abandon_leader_t abandon = { .slot=104UL };
+        test_pack_callbacks_replay( e, REPLAY_SIG_ABANDON_LEADER, &abandon, sizeof(abandon) );
+        test_pack_callbacks_steps( e, 4UL );
+        FD_TEST( !test_pack_callbacks_dispatch_count( e ) && !ctx->bam_work_cnt );
+        FD_TEST( test_pack_tile_result_cnt( e->h )==results+2UL );
+        test_pack_tile_assert_last_result( e->h, 84U, 104UL, 1U, FD_BAM_SCHED_ERR_OUTSIDE_SLOT, 0U );
+        test_pack_callbacks_delete( e );
+        continue;
+      }
+
+      if( crank ) {
+        test_pack_callbacks_steps( e, 4UL );
+        FD_TEST( test_pack_callbacks_dispatch_count( e )==1UL && ctx->bam_work_cnt==2UL );
+        test_pack_callbacks_ib_landed( e, 1 );
+      }
+      for( ulong i=0UL; i<8UL; i++ ) {
+        test_pack_callbacks_step( e );
+        for( ulong w=0UL; w<2UL; w++ ) e->busy[w] = ctx->execle_expect[w];
+      }
+      ulong bam_cnt, ib_cnt;
+      test_pack_callbacks_count( e, &bam_cnt, &ib_cnt );
+      FD_TEST( bam_cnt==2UL && ib_cnt==(ulong)crank && !ctx->bam_work_cnt );
+      FD_TEST( test_pack_tile_result_cnt( e->h )==results );
+      for( ulong i=0UL; i<bam_cnt+ib_cnt; i++ ) {
+        fd_microblock_execle_trailer_t const * trailer;
+        test_pack_callbacks_output( e, i, &trailer );
+        FD_TEST( trailer->bank_seq==bank_seq );
+      }
+      test_pack_callbacks_delete( e );
+    }
+  }
+
+  test_pack_callbacks_t e[1];
+  fd_pack_ctx_t * ctx = test_pack_callbacks_new( e, FD_PACK_STRATEGY_BALANCED );
+  e->status = 0UL;
+  ctx->bam_override_snapshot = 0;
+  test_pack_callbacks_leader_on( e, 104UL, 1 );
+  test_pack_callbacks_insert_block_engine_bundle( e, 79UL, 1UL, 74U );
+  test_pack_callbacks_step( e );
+  FD_TEST( ctx->slot_parent_unconfirmed && test_pack_callbacks_dispatch_count( e )==1UL );
+  test_pack_callbacks_delete( e );
+}
+
 /* As in jito-solana, BAM activation clears pending Block Engine bundles.
    BAM bundles, initializers (governed by remove_ib) and TPU transactions
    remain, and the cleared bundles stop counting toward Pack's
@@ -4386,6 +4467,7 @@ main( int     argc,
   test_pack_tile_bam_unscheduled_metric();
   test_pack_tile_bam_end_slot_hook_off_without_bam();
   test_pack_tile_bam_end_slot_fast_leader_handover();
+  test_pack_tile_bam_waits_for_confirmed_parent();
   test_pack_tile_bam_disabled_zero_capacity();
   test_pack_tile_unprivileged_init_maps_replay_feedback();
   test_pack_tile_unprivileged_init_enables_bam();
