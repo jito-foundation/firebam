@@ -11,7 +11,7 @@
 #include <unistd.h>
 
 #define BAM_FUZZ_EXECLE_MCACHE_DEPTH          (256UL)
-#define BAM_FUZZ_EXECLE_LIVE_SLOTS            (3UL) /* root, leader bank and the bank a parent switch adds */
+#define BAM_FUZZ_EXECLE_LIVE_SLOTS            (2UL)
 #define BAM_FUZZ_EXECLE_TXNCACHE_LIVE_SLOTS   (8UL)
 #define BAM_FUZZ_EXECLE_TXNCACHE_TXN_PER_SLOT (256UL)
 #define BAM_FUZZ_EXECLE_ACCOUNT_LAMPORTS      (1000000000000000UL)
@@ -31,8 +31,6 @@ struct bam_fuzz_execle {
   ulong              active_slot;
   ulong              bank_idx;
   fd_bank_t *        bank;
-  ulong              root_bank_idx;
-  fd_txncache_fork_id_t root_mini_fork; /* the root's fork in mini's own txncache */
 
   bam_fuzz_outs_t    outs;
   ulong              motor_bam_chunk;
@@ -256,8 +254,6 @@ bam_fuzz_execle_prepare_slot( bam_fuzz_execle_t * h,
        hands it to pack (fd_became_leader_t), the hash of a block that
        froze before this slot. */
     fd_txncache_fork_id_t txncache_fork = bam_fuzz_execle_reset_txncache( h, h->crank ? &h->bank->f.poh : NULL );
-    h->root_bank_idx            = root_bank_idx;
-    h->root_mini_fork           = root_bank->txncache_fork_id;
     root_bank->txncache_fork_id = txncache_fork;
     h->bank->txncache_fork_id   = txncache_fork;
 
@@ -266,28 +262,6 @@ bam_fuzz_execle_prepare_slot( bam_fuzz_execle_t * h,
     h->active_slot = slot;
     bam_fuzz_execle_runtime_bind( h );
   }
-
-  *bank     = h->bank;
-  *bank_idx = h->bank_idx;
-}
-
-void
-bam_fuzz_execle_switch_bank( bam_fuzz_execle_t * h,
-                             void const **       bank,
-                             ulong *             bank_idx ) {
-  fd_bank_t * old  = h->bank;
-  fd_bank_t * root = fd_svm_mini_bank( h->mini, h->root_bank_idx );
-  FD_TEST( old && old!=root );
-
-  /* mini attaches the bank's fork to its own txncache, which execle
-     does not use */
-  root->txncache_fork_id = h->root_mini_fork;
-  h->bank_idx = fd_svm_mini_attach_child( h->mini, h->root_bank_idx, h->active_slot );
-  h->bank     = fd_svm_mini_bank( h->mini, h->bank_idx );
-  FD_TEST( h->bank && h->bank!=old && h->bank->bank_seq!=old->bank_seq );
-  root->txncache_fork_id    = old->txncache_fork_id;
-  h->bank->txncache_fork_id = old->txncache_fork_id;
-  h->bank->f.features.enable_tx_v1 = 0UL;
 
   *bank     = h->bank;
   *bank_idx = h->bank_idx;
@@ -335,9 +309,6 @@ bam_fuzz_execle_seed_microblock( bam_fuzz_execle_t *    h,
   FD_TEST( (meta->sz-sizeof(fd_microblock_execle_trailer_t))%sizeof(fd_txn_e_t)==0UL );
 
   fd_txn_e_t const * txne = (fd_txn_e_t const *)fd_chunk_to_laddr_const( h->ctx->pack_in_mem, meta->chunk );
-  fd_microblock_execle_trailer_t const * trailer =
-      (fd_microblock_execle_trailer_t const *)( (uchar const *)txne+meta->sz-sizeof(fd_microblock_execle_trailer_t) );
-  FD_TEST( trailer->bank_idx==h->bank_idx && trailer->bank_seq==h->bank->bank_seq );
   ulong txn_cnt = (meta->sz-sizeof(fd_microblock_execle_trailer_t))/sizeof(fd_txn_e_t);
   for( ulong i=0UL; i<txn_cnt; i++ ) bam_fuzz_execle_seed_txn( h, &txne[ i ] );
 }

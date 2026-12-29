@@ -261,40 +261,17 @@ bam_fuzz_pack_set_leader_slot( bam_fuzz_pack_t *             h,
                                int                           parent_unconfirmed,
                                long                          now_ns );
 
-/* Fast leader handover: with parent_unconfirmed, pack starts the slot on
-   an optimistic parent, and may send execle nothing until replay
-   resolves it.  bam_fuzz_pack_resolve_parent sends what replay would:
+/* Fast leader handover: a slot started with parent_unconfirmed waits for
+   replay to resolve its parent, which bam_fuzz_pack_resolve_parent does,
+   if it is still unconfirmed.  After SWITCH, set the slot again to give
+   pack its new bank.  Nothing ran on the old one, so it can be the same.
+   Leaving an unconfirmed slot abandons it. */
 
-     CONFIRM         the slot goes on, or ends if its time is up
-     SWITCH          it goes on on another bank, with its time restarted
-     ABANDON         it ends
-     SWITCH_ABANDON  it ends after a switch whose bank never came
+#define BAM_FUZZ_PARENT_CONFIRM (0)
+#define BAM_FUZZ_PARENT_SWITCH  (1)
+#define BAM_FUZZ_PARENT_ABANDON (2) /* with SWITCH, before the new bank */
 
-   With late, pack first reaches the slot's end and holds it.  For
-   SWITCH, leader has the new end time, and bank and bank_idx are from
-   bam_fuzz_execle_switch_bank, which replaces the slot's bank with a new
-   one.  Setting another leader slot abandons an unconfirmed one. */
-
-#define BAM_FUZZ_PARENT_CONFIRM        (0)
-#define BAM_FUZZ_PARENT_SWITCH         (1)
-#define BAM_FUZZ_PARENT_ABANDON        (2)
-#define BAM_FUZZ_PARENT_SWITCH_ABANDON (3)
-
-int
-bam_fuzz_pack_parent_unconfirmed( bam_fuzz_pack_t const * h );
-
-void
-bam_fuzz_execle_switch_bank( bam_fuzz_execle_t * h,
-                             void const **       bank,
-                             ulong *             bank_idx );
-
-bam_fuzz_res_t
-bam_fuzz_pack_resolve_parent( bam_fuzz_pack_t *             h,
-                              int                           how,
-                              int                           late,
-                              fd_bam_leader_state_t const * leader,
-                              void const *                  bank,
-                              ulong                         bank_idx,
-                              long                          now_ns );
+bam_fuzz_res_t bam_fuzz_pack_resolve_parent( bam_fuzz_pack_t * h, int how, long now_ns );
+ulong          bam_fuzz_pack_leader_slot   ( bam_fuzz_pack_t const * h ); /* ULONG_MAX if none */
 
 #endif /* HEADER_fd_src_disco_bam_fuzz_bam_pipeline_stage_h */

@@ -57,7 +57,7 @@ but still consume a record within the limit.
 | `11` | `PACK_CONFIG` | Pack options for the whole input, wherever the event appears (the last one wins): `a` bit 0 selects perf over balanced, bit 1 turns off `use_consumed_cus`, bit 2 turns on the tip crank, bit 3 leaves the tip programs out. Without one, pack runs perf with `use_consumed_cus`, which BAM requires, and without the crank. Bit 1 runs a configuration that config validation rejects with BAM, kept as robustness coverage. |
 | `12` | `POISON_MEMBER` | Sets member `b` of the last batch's batch `c` to poison `a` (bad signature, duplicate, simple vote, unparsable, missing lookup tables) and resends the batch under new `seq_id`s. A batch only ever delivered poisoned must not commit. |
 | `13` | `OPTIMISTIC_SLOT` | `ADVANCE_SLOT` to a leader slot whose parent is unconfirmed (fast leader handover). Pack must send execle nothing, neither BAM work nor the tip crank, until the parent is resolved. Leaving the slot abandons it. |
-| `14` | `RESOLVE_PARENT` | Resolves that parent: `a & 3` confirms it, switches the slot to a new bank, abandons the slot, or abandons it mid-switch. With `b & 1` pack first reaches the slot's end time and holds it. Does nothing in any other slot. |
+| `14` | `RESOLVE_PARENT` | Resolves that parent: `a & 3` confirms it, switches the slot to a new bank, abandons the slot, or abandons it mid-switch. With `b & 1` the slot's time runs out first, which also ends a slot whose parent is confirmed. |
 
 High-signal extensions:
 
@@ -90,7 +90,7 @@ AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_SKIP_CPUFREQ=1 afl-fuzz -i corpus/fu
 
 Only the first 128 events of an input count, hence `-max_len=512`. The harness
 reserves an 8 GiB demand-paged anonymous workspace; it does not require
-preallocated huge pages. Every input peaks at 5.35 GB of it, almost all
+preallocated huge pages. Every input peaks at 5.34 GB of it, almost all
 svm-mini's account cache. `EXTRAS="fuzz deepasan"` also flags unallocated
 workspace memory, at about 0.2 s an input instead of 30 ms. Reproduce a failure
 by passing the artifact to the matching binary.

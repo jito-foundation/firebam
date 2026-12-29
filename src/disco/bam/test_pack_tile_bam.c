@@ -3955,6 +3955,7 @@ test_pack_tile_bam_waits_for_confirmed_parent( void ) {
       FD_TEST( !test_pack_callbacks_dispatch_count( e ) && !ctx->crank->ib_inserted );
 
       ulong bank_seq = ctx->leader_bank_seq;
+      ulong bank_idx = ctx->leader_bank_idx;
       if( path==0 ) {
         fd_replay_confirm_parent_t confirm = { .slot=104UL };
         test_pack_callbacks_replay( e, REPLAY_SIG_CONFIRM_PARENT, &confirm, sizeof(confirm) );
@@ -3964,6 +3965,7 @@ test_pack_tile_bam_waits_for_confirmed_parent( void ) {
         test_pack_callbacks_step( e ); /* the execles are idle: PACK_UPDATE_PARENT */
         fd_became_leader_t bank = *ctx->_became_leader;
         bank.bank_seq = bank_seq = 2104UL;
+        bank.bank_idx = bank_idx = 7UL;
         bank.parent_unconfirmed  = 0;
         bank.slot_end_ns         = fd_log_wallclock()+(long)3600e9;
         test_pack_callbacks_replay( e, REPLAY_SIG_UPDATE_PARENT_BANK, &bank, sizeof(bank) );
@@ -3996,7 +3998,7 @@ test_pack_tile_bam_waits_for_confirmed_parent( void ) {
       for( ulong i=0UL; i<bam_cnt+ib_cnt; i++ ) {
         fd_microblock_execle_trailer_t const * trailer;
         test_pack_callbacks_output( e, i, &trailer );
-        FD_TEST( trailer->bank_seq==bank_seq );
+        FD_TEST( trailer->bank_seq==bank_seq && trailer->bank_idx==bank_idx );
       }
       test_pack_callbacks_delete( e );
     }

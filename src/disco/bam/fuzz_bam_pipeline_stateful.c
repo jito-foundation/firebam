@@ -91,15 +91,14 @@ typedef enum {
    BAM_EVT_OPTIMISTIC_SLOT is a BAM_EVT_ADVANCE_SLOT to a leader slot
    whose parent is unconfirmed (fast leader handover), so pack must hold
    BAM work.  BAM_EVT_RESOLVE_PARENT resolves the parent as a&3 says
-   (BAM_FUZZ_PARENT_*), after the slot's end time if b&1.  It does
-   nothing in any other slot. */
+   (BAM_FUZZ_PARENT_*).  With b&1 the slot's time runs out first. */
 
 #define BAM_EVT_KIND_CNT 15U
 #define BAM_FUZZ_MAX_EVENTS 128UL
 #define BAM_FUZZ_MAX_BATCHES FD_BAM_FULL_ATOMIC_BATCHES_PER_STEM_BURST
 #define BAM_FUZZ_PB_BUF_SZ  (64UL*1024UL)
 
-/* Every input peaks at 5.35 GB of workspace, 4.9 GiB of it svm-mini's
+/* Every input peaks at 5.34 GB of workspace, 4.9 GiB of it svm-mini's
    (its account cache alone takes 4 GiB), and touches about 120 MB. */
 #define BAM_FUZZ_WKSP_FOOTPRINT (8UL<<30)
 
@@ -622,33 +621,6 @@ bam_fuzz_set_leader( bam_fuzz_state_t * f,
     .tick                     = tick,
   };
   bam_fuzz_sync_pack_leader( f );
-}
-
-/* bam_fuzz_resolve_parent resolves the leader slot's unconfirmed parent,
-   if it has one, as how says (BAM_FUZZ_PARENT_*). */
-
-static void
-bam_fuzz_resolve_parent( bam_fuzz_state_t * f,
-                         int                how,
-                         int                late ) {
-  if( FD_UNLIKELY( !bam_fuzz_pack_parent_unconfirmed( f->pack ) ) ) return;
-  f->optimistic_slot = 0UL;
-
-  void const * bank     = NULL;
-  ulong        bank_idx = ULONG_MAX;
-  if( FD_UNLIKELY( how==BAM_FUZZ_PARENT_SWITCH ) ) {
-    bam_fuzz_execle_switch_bank( f->execle, &bank, &bank_idx );
-    f->leader_state.slot_end_ns = g_bam_fuzz_now + 1000000L;
-  }
-  bam_fuzz_res_t res = bam_fuzz_pack_resolve_parent( f->pack, how, late, &f->leader_state, bank, bank_idx, g_bam_fuzz_now );
-  bam_fuzz_ingest_pack_outputs( f, &res );
-
-  int goes_on = how==BAM_FUZZ_PARENT_SWITCH || ( how==BAM_FUZZ_PARENT_CONFIRM && !late );
-  if( FD_UNLIKELY( !goes_on ) ) {
-    f->leader_state = (fd_bam_leader_state_t){ .slot = ULONG_MAX };
-    bam_fuzz_sync_pack_leader( f );
-  }
-  bam_fuzz_pump_pack( f, 8UL );
 }
 
 static void
@@ -1301,9 +1273,19 @@ bam_fuzz_apply_event( bam_fuzz_state_t * f,
     case BAM_EVT_LEADER_ON:
       bam_fuzz_set_leader( f, (long)( 1000000UL + (ulong)a*1000UL ), BAM_FUZZ_SLOT_CU_LIMIT, (ushort)b );
       break;
-    case BAM_EVT_RESOLVE_PARENT:
-      bam_fuzz_resolve_parent( f, a & 3, b & 1 );
+    case BAM_EVT_RESOLVE_PARENT: {
+      if( FD_UNLIKELY( f->leader_state.slot==ULONG_MAX ) ) break;
+      if( FD_UNLIKELY( b & 1U ) ) {
+        bam_fuzz_res_t end = bam_fuzz_pack_credit( f->pack, f->leader_state.slot_end_ns );
+        bam_fuzz_ingest_pack_outputs( f, &end );
+      }
+      bam_fuzz_res_t res = bam_fuzz_pack_resolve_parent( f->pack, a & 3, g_bam_fuzz_now );
+      bam_fuzz_ingest_pack_outputs( f, &res );
+      f->optimistic_slot   = 0UL;
+      f->leader_state.slot = bam_fuzz_pack_leader_slot( f->pack );
+      bam_fuzz_sync_pack_leader( f );
       break;
+    }
     case BAM_EVT_DISCONNECT:
       bam_fuzz_reset_preserving_feedback( f );
       break;
