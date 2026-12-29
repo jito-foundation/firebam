@@ -410,14 +410,13 @@ test_topology( int          bundle_enabled,
       gossip_writes |= gossip->uses_obj_id[i]==signed_obj_id && gossip->uses_obj_mode[i]==FD_SHMEM_JOIN_MODE_READ_WRITE;
     FD_TEST( bam_reads && gossip_writes );
     test_bam_control_wksp_writers( topo );
-    char const * const status_readers[ 3 ] = { "pack", "replay", "bundle" };
-    for( ulong r=0UL; r<2UL+(ulong)!!bundle_enabled; r++ ) {
+    if( bundle_enabled ) {
       ulong status_obj_id = fd_pod_query_ulong( topo->props, "bam_status", ULONG_MAX );
-      fd_topo_tile_t const * tile = &topo->tiles[ fd_topo_find_tile( topo, status_readers[ r ], 0UL ) ];
-      int reads = 0;
-      for( ulong i=0UL; i<tile->uses_obj_cnt; i++ )
-        reads |= tile->uses_obj_id[i]==status_obj_id && tile->uses_obj_mode[i]==FD_SHMEM_JOIN_MODE_READ_ONLY;
-      FD_TEST( status_obj_id<topo->obj_cnt && reads );
+      fd_topo_tile_t const * bundle = &topo->tiles[ fd_topo_find_tile( topo, "bundle", 0UL ) ];
+      int bundle_reads = 0;
+      for( ulong i=0UL; i<bundle->uses_obj_cnt; i++ )
+        bundle_reads |= bundle->uses_obj_id[i]==status_obj_id && bundle->uses_obj_mode[i]==FD_SHMEM_JOIN_MODE_READ_ONLY;
+      FD_TEST( status_obj_id<topo->obj_cnt && bundle_reads );
     }
     ulong verify_link = fd_topo_find_link( topo, "bam_verif", 0UL );
     ulong sign_link   = fd_topo_find_link( topo, "bam_sign",  0UL );

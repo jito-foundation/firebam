@@ -6,6 +6,6 @@
    fd_replay_tile_private.h.  The BAM functions are in
    fd_replay_tile_bam.c, which fd_replay_tile.c includes. */
 
-#define REPLAY_TILE_BAM_CTX ulong const * bam_status_fseq; /* NULL if the startup topology has no BAM */
+#define REPLAY_TILE_BAM_CTX int bam_enabled; /* startup topology includes BAM */
 
 #endif /* HEADER_fd_src_discof_replay_fd_replay_tile_bam_h */

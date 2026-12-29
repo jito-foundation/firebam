@@ -97,7 +97,6 @@ topo_bam_objs( fd_topo_t *       topo,
   fd_topo_tile_t * pack_tile      = &topo->tiles[ fd_topo_find_tile( topo, "pack", 0UL ) ];
   fd_topob_tile_uses( topo, bam_tile, bam_status_obj, FD_SHMEM_JOIN_MODE_READ_WRITE );
   fd_topob_tile_uses( topo, pack_tile, bam_status_obj, FD_SHMEM_JOIN_MODE_READ_ONLY );
-  fd_topob_tile_uses( topo, &topo->tiles[ fd_topo_find_tile( topo, "replay", 0UL ) ], bam_status_obj, FD_SHMEM_JOIN_MODE_READ_ONLY );
   fd_topob_tile_uses( topo, bam_tile, bam_gen_obj, FD_SHMEM_JOIN_MODE_READ_WRITE );
   fd_topob_tile_uses( topo, pack_tile, bam_gen_obj, FD_SHMEM_JOIN_MODE_READ_WRITE );
   if( FD_UNLIKELY( config->tiles.bundle.enabled ) ) {

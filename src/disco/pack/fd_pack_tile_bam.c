@@ -873,10 +873,6 @@ pack_tile_bam_peek( fd_pack_ctx_t *       ctx,
     pack_tile_refresh_bam_fee_meta( ctx );
     if( FD_UNLIKELY( fd_mem_iszero( ctx->bam_fee_meta->commission_pubkey->b, 32UL ) ) ) bam_ready = 0;
   }
-  /* As in jito-solana, BAM work and its tip crank wait for replay to
-     confirm the parent (fast leader handover).  A parent switch discards
-     what ran on the old bank, already reported to BAM as committed. */
-  if( FD_UNLIKELY( ctx->slot_parent_unconfirmed ) ) bam_ready = 0;
   return bam_ready;
 }
 

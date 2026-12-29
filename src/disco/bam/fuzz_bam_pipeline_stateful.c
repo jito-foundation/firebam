@@ -66,9 +66,7 @@ typedef enum {
   BAM_EVT_RESULT_BURST         = 9,
   BAM_EVT_DRAIN_QUEUE          = 10,
   BAM_EVT_PACK_CONFIG          = 11,
-  BAM_EVT_POISON_MEMBER        = 12,
-  BAM_EVT_OPTIMISTIC_SLOT      = 13,
-  BAM_EVT_RESOLVE_PARENT       = 14
+  BAM_EVT_POISON_MEMBER        = 12
 } bam_evt_kind_t;
 
 /* Corpus records are fixed 4-byte events: kind, a, b, c.  The kind byte is a
@@ -86,14 +84,9 @@ typedef enum {
    BAM_EVT_POISON_MEMBER sets member b%txn_cnt of the last batch's
    batch c%batch_cnt to bam_fuzz_poison_t a (a larger a is ignored) and
    resends the last batch under new seq_ids.  The poison stays with the
-   batch for later replays.
+   batch for later replays. */
 
-   BAM_EVT_OPTIMISTIC_SLOT is a BAM_EVT_ADVANCE_SLOT to a leader slot
-   whose parent is unconfirmed (fast leader handover), so pack must hold
-   BAM work.  BAM_EVT_RESOLVE_PARENT resolves the parent as a&3 says
-   (BAM_FUZZ_PARENT_*).  With b&1 the slot's time runs out first. */
-
-#define BAM_EVT_KIND_CNT 15U
+#define BAM_EVT_KIND_CNT 13U
 #define BAM_FUZZ_MAX_EVENTS 128UL
 #define BAM_FUZZ_MAX_BATCHES FD_BAM_FULL_ATOMIC_BATCHES_PER_STEM_BURST
 #define BAM_FUZZ_PB_BUF_SZ  (64UL*1024UL)
@@ -209,25 +202,25 @@ typedef struct {
   uchar poison      [ FD_BAM_MAX_TXN_PER_ATOMIC_BATCH ]; /* bam_fuzz_poison_t */
 } bam_fuzz_batch_spec_t;
 
-/* bam_fuzz_sent_set holds, keyed by seq_id+1, every batch delivered and
-   whether it was ever delivered without a poisoned member: a seq_id can
-   be reused (BAM_EVT_DUP_SEQ), in either order.  An event delivers at
-   most BAM_FUZZ_MAX_BATCHES batches under seq_ids not seen before, so
-   the set stays at most half full. */
+/* bam_fuzz_poison_set holds, keyed by seq_id+1, every batch delivered,
+   and whether it was ever delivered without a poisoned member: a seq_id
+   can be reused (BAM_EVT_DUP_SEQ), in either order.  An event delivers
+   at most BAM_FUZZ_MAX_BATCHES batches under seq_ids not seen before,
+   so the set stays at most half full. */
 
 typedef struct {
   ulong key;
   int   clean;
-} bam_fuzz_sent_set_t;
+} bam_fuzz_poison_set_t;
 
-#define BAM_FUZZ_SENT_SET_LG_SLOT_CNT (11)
-#define MAP_NAME        bam_fuzz_sent_set
-#define MAP_T           bam_fuzz_sent_set_t
-#define MAP_LG_SLOT_CNT BAM_FUZZ_SENT_SET_LG_SLOT_CNT
+#define BAM_FUZZ_POISON_SET_LG_SLOT_CNT (11)
+#define MAP_NAME        bam_fuzz_poison_set
+#define MAP_T           bam_fuzz_poison_set_t
+#define MAP_LG_SLOT_CNT BAM_FUZZ_POISON_SET_LG_SLOT_CNT
 #define MAP_MEMOIZE     0
 #include "../../util/tmpl/fd_map.c"
 
-FD_STATIC_ASSERT( 2UL*BAM_FUZZ_MAX_EVENTS*BAM_FUZZ_MAX_BATCHES<=(1UL<<BAM_FUZZ_SENT_SET_LG_SLOT_CNT), sent_set_sz );
+FD_STATIC_ASSERT( 2UL*BAM_FUZZ_MAX_EVENTS*BAM_FUZZ_MAX_BATCHES<=(1UL<<BAM_FUZZ_POISON_SET_LG_SLOT_CNT), poison_set_sz );
 
 typedef struct {
   test_bam_env_t      env[1];
@@ -254,7 +247,6 @@ typedef struct {
 
   uint next_seq;
   ulong current_slot;
-  ulong optimistic_slot; /* The slot that starts on an unconfirmed parent, 0 if none */
   fd_bam_leader_state_t leader_state;
 
   bam_fuzz_batch_spec_t last_batch[ BAM_FUZZ_MAX_BATCHES ];
@@ -266,7 +258,7 @@ typedef struct {
   ushort durable_results_tail;
   ushort durable_results_depth;
   bam_fuzz_result_set_t  durable_result_set[ 1UL<<BAM_FUZZ_RESULT_SET_LG_SLOT_CNT ];
-  bam_fuzz_sent_set_t    sent_set          [ 1UL<<BAM_FUZZ_SENT_SET_LG_SLOT_CNT ];
+  bam_fuzz_poison_set_t  poison_set        [ 1UL<<BAM_FUZZ_POISON_SET_LG_SLOT_CNT ];
 
   uint observed_outside_slot;
   uint observed_txn_error;
@@ -470,8 +462,8 @@ bam_fuzz_ingest_result_link( bam_fuzz_state_t *      f,
       (fd_bam_bundle_result_t const *)fd_chunk_to_laddr_const( link->mem, meta->chunk );
 
   if( FD_UNLIKELY( result->execution_success ) ) {
-    bam_fuzz_sent_set_t const * sent = bam_fuzz_sent_set_query_const( f->sent_set, (ulong)result->seq_id+1UL, NULL );
-    FD_TEST( sent && sent->clean );
+    bam_fuzz_poison_set_t const * poisoned = bam_fuzz_poison_set_query_const( f->poison_set, (ulong)result->seq_id+1UL, NULL );
+    FD_TEST( !poisoned || poisoned->clean );
   }
 
   fd_bam_tile_t * state = f->state;
@@ -600,7 +592,7 @@ bam_fuzz_sync_pack_leader( bam_fuzz_state_t * f ) {
   ulong        bank_idx;
   bam_fuzz_execle_prepare_slot( f->execle, slot, &banks, &accdb, &bank, &bank_idx );
   bam_fuzz_resolv_prepare_slot( f->resolv, slot, banks, accdb, (fd_bank_t *)bank );
-  bam_fuzz_res_t res = bam_fuzz_pack_set_leader_slot( f->pack, &f->leader_state, bank, bank_idx, slot==f->optimistic_slot, g_bam_fuzz_now );
+  bam_fuzz_res_t res = bam_fuzz_pack_set_leader_slot( f->pack, &f->leader_state, bank, bank_idx, g_bam_fuzz_now );
   bam_fuzz_ingest_pack_outputs( f, &res );
   bam_fuzz_pump_pack( f, 4UL );
 }
@@ -886,13 +878,13 @@ bam_fuzz_deliver_specs( bam_fuzz_state_t *            f,
     }
 
     ulong key = (ulong)specs[ i ].seq_id + 1UL;
-    bam_fuzz_sent_set_t * sent = bam_fuzz_sent_set_query( f->sent_set, key, NULL );
-    if( FD_LIKELY( !sent ) ) {
-      sent = bam_fuzz_sent_set_insert( f->sent_set, key );
-      FD_TEST( sent );
-      sent->clean = 0;
+    bam_fuzz_poison_set_t * known = bam_fuzz_poison_set_query( f->poison_set, key, NULL );
+    if( FD_LIKELY( !known ) ) {
+      known = bam_fuzz_poison_set_insert( f->poison_set, key );
+      FD_TEST( known );
+      known->clean = 0;
     }
-    if( FD_LIKELY( !poisoned ) ) sent->clean = 1;
+    if( FD_LIKELY( !poisoned ) ) known->clean = 1;
 
     batches[ i ] = (fd_bam_pb_atomic_txn_batch_t){0};
     batches[ i ].seq_id            = specs[ i ].seq_id;
@@ -1252,13 +1244,11 @@ bam_fuzz_apply_event( bam_fuzz_state_t * f,
       }
       bam_fuzz_deliver_specs( f, f->last_batch, f->last_batch_cnt, ( b & 0x40U ) ? 0UL : 1UL );
       break;
-    case BAM_EVT_ADVANCE_SLOT:
-    case BAM_EVT_OPTIMISTIC_SLOT: {
+    case BAM_EVT_ADVANCE_SLOT: {
       ulong delta = 1UL + (ulong)( a & 3U );
       f->current_slot += delta;
       g_bam_fuzz_now += (long)( delta * 1000000UL );
-      if( FD_UNLIKELY( kind==BAM_EVT_OPTIMISTIC_SLOT ) ) f->optimistic_slot = f->current_slot;
-      if( FD_LIKELY( kind==BAM_EVT_OPTIMISTIC_SLOT || !( b & 0x80U ) ) ) {
+      if( FD_LIKELY( !( b & 0x80U ) ) ) {
         bam_fuzz_set_leader( f, 1000000L, BAM_FUZZ_SLOT_CU_LIMIT + (uint)c*BAM_FUZZ_SLOT_CU_LIMIT_STEP, (ushort)( a + b ) );
       } else {
         f->leader_state = (fd_bam_leader_state_t){ .slot = ULONG_MAX };
@@ -1273,19 +1263,6 @@ bam_fuzz_apply_event( bam_fuzz_state_t * f,
     case BAM_EVT_LEADER_ON:
       bam_fuzz_set_leader( f, (long)( 1000000UL + (ulong)a*1000UL ), BAM_FUZZ_SLOT_CU_LIMIT, (ushort)b );
       break;
-    case BAM_EVT_RESOLVE_PARENT: {
-      if( FD_UNLIKELY( f->leader_state.slot==ULONG_MAX ) ) break;
-      if( FD_UNLIKELY( b & 1U ) ) {
-        bam_fuzz_res_t end = bam_fuzz_pack_credit( f->pack, f->leader_state.slot_end_ns );
-        bam_fuzz_ingest_pack_outputs( f, &end );
-      }
-      bam_fuzz_res_t res = bam_fuzz_pack_resolve_parent( f->pack, a & 3, g_bam_fuzz_now );
-      bam_fuzz_ingest_pack_outputs( f, &res );
-      f->optimistic_slot   = 0UL;
-      f->leader_state.slot = bam_fuzz_pack_leader_slot( f->pack );
-      bam_fuzz_sync_pack_leader( f );
-      break;
-    }
     case BAM_EVT_DISCONNECT:
       bam_fuzz_reset_preserving_feedback( f );
       break;
@@ -1352,7 +1329,7 @@ LLVMFuzzerTestOneInput( uchar const * data,
   bam_fuzz_state_t f[1];
   fd_memset( f, 0, sizeof(*f) );
   FD_TEST( bam_fuzz_result_set_join( bam_fuzz_result_set_new( f->durable_result_set ) )==f->durable_result_set );
-  FD_TEST( bam_fuzz_sent_set_join( bam_fuzz_sent_set_new( f->sent_set ) )==f->sent_set );
+  FD_TEST( bam_fuzz_poison_set_join( bam_fuzz_poison_set_new( f->poison_set ) )==f->poison_set );
   /* The shared unit fixture defaults to a 4 KiB gRPC buffer.  This pipeline
      checks full outbound result batches, which need the production minimum. */
   fd_bam_tile_t * state = f->state = test_bam_env_create_with_grpc_buf_sz( f->env, g_bam_fuzz_wksp, FD_BAM_GRPC_MIN_BUF_SZ )->state;

@@ -228,72 +228,11 @@ bam_fuzz_pack_delete( bam_fuzz_pack_t * h ) {
   fd_wksp_free_laddr( h );
 }
 
-/* Only after_credit schedules.  Every transaction here is BAM's and
-   pack's BAM ownership is fixed active, so while the slot's parent is
-   unconfirmed nothing may leave for execle, not even the tip crank. */
-
-static void
-bam_fuzz_pack_after_credit( bam_fuzz_pack_t * h ) {
-  int   unconfirmed = h->ctx->leader_slot!=ULONG_MAX && h->ctx->slot_parent_unconfirmed;
-  ulong execle_seq  = h->outs.seqs[ BAM_FUZZ_PACK_OUT_EXECLE ];
-  int   opt_poll_in = 1;
-  int   charge_busy = 0;
-  after_credit( h->ctx, h->outs.stem, &opt_poll_in, &charge_busy );
-  FD_TEST( !unconfirmed || h->outs.seqs[ BAM_FUZZ_PACK_OUT_EXECLE ]==execle_seq );
-}
-
-/* Delivers the replay message written at leader_in_chunk */
-
-static void
-bam_fuzz_pack_replay_frag( bam_fuzz_pack_t * h,
-                           ulong             sig,
-                           ulong             sz ) {
-  FD_TEST( !before_frag( h->ctx, BAM_FUZZ_PACK_IN_REPLAY_IDX, h->leader_seq, sig ) );
-  during_frag( h->ctx, BAM_FUZZ_PACK_IN_REPLAY_IDX, h->leader_seq, sig, h->leader_in_chunk, sz, 0UL );
-  after_frag( h->ctx, BAM_FUZZ_PACK_IN_REPLAY_IDX, h->leader_seq, sig, sz, 0UL, 0UL, h->outs.stem );
-  h->leader_seq++;
-  h->leader_in_chunk = fd_dcache_compact_next( h->leader_in_chunk, sz, h->leader_in->chunk0, h->leader_in->wmark );
-}
-
-static void
-bam_fuzz_pack_replay_slot( bam_fuzz_pack_t * h,
-                           ulong             sig,
-                           ulong             sz ) {
-  /* All three messages start with the slot, pack only forwards the rest */
-  fd_replay_update_parent_t * msg = fd_chunk_to_laddr( h->leader_in->mem, h->leader_in_chunk );
-  *msg = (fd_replay_update_parent_t){ .slot = h->ctx->leader_slot };
-  bam_fuzz_pack_replay_frag( h, sig, sz );
-}
-
-ulong
-bam_fuzz_pack_leader_slot( bam_fuzz_pack_t const * h ) {
-  return h->ctx->leader_slot;
-}
-
-bam_fuzz_res_t
-bam_fuzz_pack_resolve_parent( bam_fuzz_pack_t * h,
-                              int               how,
-                              long              now_ns ) {
-  bam_fuzz_res_t res = bam_fuzz_outs_begin( &h->outs );
-  if( FD_LIKELY( h->ctx->leader_slot!=ULONG_MAX && h->ctx->slot_parent_unconfirmed ) ) {
-    bam_fuzz_pack_now_ns = now_ns;
-    fd_clock_tile_set( h->ctx->clock, now_ns );
-    if( !how     ) bam_fuzz_pack_replay_slot( h, REPLAY_SIG_CONFIRM_PARENT, sizeof(fd_replay_confirm_parent_t) );
-    if( how & 1  ) bam_fuzz_pack_replay_slot( h, REPLAY_SIG_UPDATE_PARENT,  sizeof(fd_replay_update_parent_t)  );
-    if( how & 2  ) bam_fuzz_pack_replay_slot( h, REPLAY_SIG_ABANDON_LEADER, sizeof(fd_replay_abandon_leader_t) );
-    /* A switch drains the old bank, then ends the slot if abandoned */
-    for( ulong i=0UL; i<2UL; i++ ) bam_fuzz_pack_after_credit( h );
-    FD_TEST( !h->ctx->slot_parent_unconfirmed && !h->ctx->slot_end_held );
-  }
-  return bam_fuzz_outs_end( &h->outs, res );
-}
-
 bam_fuzz_res_t
 bam_fuzz_pack_set_leader_slot( bam_fuzz_pack_t *             h,
                                fd_bam_leader_state_t const * leader,
                                void const *                  bank,
                                ulong                         bank_idx,
-                               int                           parent_unconfirmed,
                                long                          now_ns ) {
   bam_fuzz_res_t res = bam_fuzz_outs_begin( &h->outs );
   bam_fuzz_pack_now_ns = now_ns;
@@ -302,8 +241,6 @@ bam_fuzz_pack_set_leader_slot( bam_fuzz_pack_t *             h,
   /* Replay sends became leader only after Pack ended the previous
      leader slot, so a new slot ends the current one first. */
   if( FD_UNLIKELY( slot==ULONG_MAX || ( h->ctx->leader_slot!=ULONG_MAX && h->ctx->leader_slot!=slot ) ) ) {
-    /* Pack holds the end of a slot whose parent is unconfirmed */
-    bam_fuzz_pack_resolve_parent( h, BAM_FUZZ_PARENT_ABANDON, now_ns );
     if( FD_LIKELY( h->ctx->leader_slot!=ULONG_MAX ) ) {
       /* after_credit returns before the slot-end check while skip_cnt>0
          (set after every scheduled microblock).  Production Pack keeps
@@ -317,7 +254,11 @@ bam_fuzz_pack_set_leader_slot( bam_fuzz_pack_t *             h,
       /* skip_cnt is one microblock's schedule_cnt, or execle_cnt+1
          with use_consumed_cus, so a larger value means runaway state. */
       FD_TEST( max_iter<=MAX_TXN_PER_MICROBLOCK+1UL );
-      for( ulong i=0UL; i<max_iter && h->ctx->leader_slot!=ULONG_MAX; i++ ) bam_fuzz_pack_after_credit( h );
+      for( ulong i=0UL; i<max_iter && h->ctx->leader_slot!=ULONG_MAX; i++ ) {
+        int opt_poll_in = 1;
+        int charge_busy = 0;
+        after_credit( h->ctx, h->outs.stem, &opt_poll_in, &charge_busy );
+      }
       FD_TEST( h->ctx->leader_slot==ULONG_MAX );
     }
     if( FD_LIKELY( slot==ULONG_MAX ) ) return bam_fuzz_outs_end( &h->outs, res );
@@ -325,8 +266,7 @@ bam_fuzz_pack_set_leader_slot( bam_fuzz_pack_t *             h,
   }
 
   fd_clock_tile_set( h->ctx->clock, now_ns );
-  int switched = h->ctx->parent_switch!=FD_PACK_PARENT_SWITCH_NONE; /* waits for the slot's new bank */
-  if( FD_LIKELY( h->ctx->leader_slot==slot && !switched ) ) return bam_fuzz_outs_end( &h->outs, res );
+  if( FD_LIKELY( h->ctx->leader_slot==slot ) ) return bam_fuzz_outs_end( &h->outs, res );
 
   /* Pack enters the slot leader->tick ticks after it began. */
   ulong tick = fd_ulong_min( (ulong)leader->tick, BAM_FUZZ_PACK_TICKS_PER_SLOT );
@@ -337,7 +277,6 @@ bam_fuzz_pack_set_leader_slot( bam_fuzz_pack_t *             h,
   fd_became_leader_t * became = fd_chunk_to_laddr( h->leader_in->mem, h->leader_in_chunk );
   fd_memset( became, 0, sizeof(fd_became_leader_t) );
   became->slot                      = slot;
-  became->parent_unconfirmed        = parent_unconfirmed;
   became->block_height              = bank ? ((fd_bank_t const *)bank)->f.block_height : slot;
   became->slot_start_ns             = now_ns - (long)( tick*BAM_FUZZ_PACK_TICK_NS );
   became->slot_end_ns               = leader->slot_end_ns;
@@ -363,11 +302,12 @@ bam_fuzz_pack_set_leader_slot( bam_fuzz_pack_t *             h,
     }
   }
 
-  bam_fuzz_pack_replay_frag( h, switched ? REPLAY_SIG_UPDATE_PARENT_BANK : REPLAY_SIG_BECAME_LEADER, sizeof(fd_became_leader_t) );
-  if( FD_UNLIKELY( switched ) ) bam_fuzz_pack_after_credit( h ); /* resumes the slot */
-  FD_TEST( h->ctx->leader_slot==slot && h->ctx->parent_switch==FD_PACK_PARENT_SWITCH_NONE );
+  during_frag( h->ctx, BAM_FUZZ_PACK_IN_REPLAY_IDX, h->leader_seq, REPLAY_SIG_BECAME_LEADER, h->leader_in_chunk, sizeof(fd_became_leader_t), 0UL );
+  after_frag( h->ctx, BAM_FUZZ_PACK_IN_REPLAY_IDX, h->leader_seq, REPLAY_SIG_BECAME_LEADER, sizeof(fd_became_leader_t), 0UL, 0UL, h->outs.stem );
   /* Without the tip crank, model an initializer found in good shape. */
   if( !h->ctx->crank->enabled ) fd_pack_set_initializer_bundles_ready( h->ctx->pack );
+  h->leader_seq++;
+  h->leader_in_chunk = fd_dcache_compact_next( h->leader_in_chunk, sizeof(fd_became_leader_t), h->leader_in->chunk0, h->leader_in->wmark );
   return bam_fuzz_outs_end( &h->outs, res );
 }
 
@@ -422,6 +362,7 @@ bam_fuzz_pack_credit( bam_fuzz_pack_t * h,
   fd_clock_tile_set( h->ctx->clock, now_ns );
   int charge_busy = 0;
   before_credit( h->ctx, h->outs.stem, &charge_busy );
-  bam_fuzz_pack_after_credit( h );
+  int opt_poll_in = 1;
+  after_credit( h->ctx, h->outs.stem, &opt_poll_in, &charge_busy );
   return bam_fuzz_outs_end( &h->outs, res );
 }

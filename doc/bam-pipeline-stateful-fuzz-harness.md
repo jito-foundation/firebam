@@ -41,7 +41,7 @@ of scheduling, execution correctness, or CU accounting.
 
 Each event is four bytes: `kind, a, b, c`. The harness processes at most
 `BAM_FUZZ_MAX_EVENTS` (currently 128) records. Incomplete trailing bytes and
-records beyond that limit are ignored. Invalid kinds (`kind >= 15`) are ignored
+records beyond that limit are ignored. Invalid kinds (`kind >= 13`) are ignored
 but still consume a record within the limit.
 
 | Kind | Event | Main coverage |
@@ -56,8 +56,6 @@ but still consume a record within the limit.
 | `9`, `10` | `RESULT_BURST`, `DRAIN_QUEUE` | Result queue fill, intentional drops, and wire/shadow-FIFO comparison. |
 | `11` | `PACK_CONFIG` | Pack options for the whole input, wherever the event appears (the last one wins): `a` bit 0 selects perf over balanced, bit 1 turns off `use_consumed_cus`, bit 2 turns on the tip crank, bit 3 leaves the tip programs out. Without one, pack runs perf with `use_consumed_cus`, which BAM requires, and without the crank. Bit 1 runs a configuration that config validation rejects with BAM, kept as robustness coverage. |
 | `12` | `POISON_MEMBER` | Sets member `b` of the last batch's batch `c` to poison `a` (bad signature, duplicate, simple vote, unparsable, missing lookup tables) and resends the batch under new `seq_id`s. A batch only ever delivered poisoned must not commit. |
-| `13` | `OPTIMISTIC_SLOT` | `ADVANCE_SLOT` to a leader slot whose parent is unconfirmed (fast leader handover). Pack must send execle nothing, neither BAM work nor the tip crank, until the parent is resolved. Leaving the slot abandons it. |
-| `14` | `RESOLVE_PARENT` | Resolves that parent: `a & 3` confirms it, switches the slot to a new bank, abandons the slot, or abandons it mid-switch. With `b & 1` the slot's time runs out first, which also ends a slot whose parent is confirmed. |
 
 High-signal extensions:
 
@@ -70,7 +68,7 @@ High-signal extensions:
 - Committed wire results are compared with synthetic successful shadow-FIFO entries per transaction, including consumed CUs and committed transaction status. This does not verify Motor acceptance of native execle output.
 - Generated scheduler `seq_id` values use wrapping `uint` arithmetic; every `uint` value, including `UINT_MAX`, is valid under the BAM type contract.
 
-The checked-in corpus should stay compact: one broad mixed trace plus targeted production-ingress rejection, valid-ingress, multi-batch, leader/bank-state, forced-drop, pack-config, poison, tip-crank and unconfirmed-parent seeds.
+The checked-in corpus should stay compact: one broad mixed trace plus targeted production-ingress rejection, valid-ingress, multi-batch, leader/bank-state, forced-drop, pack-config, poison and tip-crank seeds.
 
 ## Commands
 
