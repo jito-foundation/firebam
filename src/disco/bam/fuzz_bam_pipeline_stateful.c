@@ -536,7 +536,7 @@ bam_fuzz_ingest_pack_outputs( bam_fuzz_state_t *     f,
     if( FD_UNLIKELY( client &&
                      ( !fd_h2_rbuf_is_empty( client->frame_tx ) ||
                        ( client->request_stream && client->request_tx_op->chunk_sz ) ) ) ) {
-      test_bam_expect_leader_state( state, leader->slot, leader->tick, leader->slot_cu_budget_remaining );
+      test_bam_expect_leader_state( state, leader->slot, leader->tick, fd_bam_slot_tail_remaining_us( leader->slot_end_ns, fd_bam_now() ), leader->slot_cu_budget_remaining );
     }
   }
 
@@ -1009,7 +1009,7 @@ bam_fuzz_drain_leader_state( bam_fuzz_state_t * f ) {
 
   state->bam_leader_pending = 0U;
   fd_bam_leader_state_t const * ls = &state->bam_leader_state;
-  test_bam_expect_leader_state( state, ls->slot, ls->tick, ls->slot_cu_budget_remaining );
+  test_bam_expect_leader_state( state, ls->slot, ls->tick, fd_bam_slot_tail_remaining_us( ls->slot_end_ns, fd_bam_now() ), ls->slot_cu_budget_remaining );
 }
 
 static void
