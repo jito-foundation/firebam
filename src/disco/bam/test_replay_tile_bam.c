@@ -6,7 +6,53 @@
 #include "../../discof/replay/test_replay_tile.c"
 #undef main
 
-/* Under Alpenglow, BAM does not change leader timing: with or without BAM a
+static ulong *
+bam_status_new( ulong status ) {
+  static uchar mem[ FD_FSEQ_FOOTPRINT ] __attribute__((aligned(FD_FSEQ_ALIGN)));
+  return fd_fseq_join( fd_fseq_new( mem, status ) );
+}
+
+/* While BAM is active, replay ignores an optimistic parent and leads
+   from ParentReady, so BAM has the whole first slot.  Without BAM, or
+   with it inactive, the slot starts early and its time runs from the
+   parent's freeze. */
+
+static void
+test_flh_bam_waits_for_parent_ready( fd_wksp_t * wksp ) {
+  static fd_replay_tile_t ctx[1];
+  ulong * const status[3] = { NULL, bam_status_new( 0UL ), NULL };
+  long const frozen_ns = 10000000000L, ready_ns = frozen_ns+80000000L;
+  for( int c=0; c<3; c++ ) { /* no BAM, BAM inactive, BAM active */
+    int active = c==2;
+    fd_wksp_reset( wksp, 42U );
+    fd_hash_t root_id = { .ul = { 0xBEEFUL } };
+    fd_hash_t id3     = { .ul = { 203UL } };
+    fd_bank_t * b3 = setup_flh_ctx( ctx, wksp, &root_id, &id3 );
+    b3->block_completed_nanos = frozen_ns;
+    fd_clock_tile_set( ctx->clock, frozen_ns );
+    ctx->bam_status_fseq = active ? bam_status_new( FD_BAM_STATUS_FSEQ_OVERRIDE_ACTIVE ) : status[c];
+
+    ulong seq = test_stem_seqs[ ctx->replay_out->idx ];
+    deliver_optimistic( ctx, b3 );
+    FD_TEST( ctx->is_leader==!active && ctx->leader_parent_unconfirmed==!active );
+
+    ulong chunk = ctx->in[ TEST_VOTOR_IN_IDX ].chunk0;
+    *(fd_votor_leader_t *)fd_chunk_to_laddr( ctx->in[ TEST_VOTOR_IN_IDX ].mem, chunk ) =
+        (fd_votor_leader_t){ .slot = 4UL, .parent_slot = 3UL, .parent_block_id = id3, .parent_ready_ns = ready_ns };
+    fd_clock_tile_set( ctx->clock, ready_ns );
+    FD_TEST( !returnable_frag( ctx, TEST_VOTOR_IN_IDX, 0UL, FD_VOTOR_SIG_LEADER, chunk, sizeof(fd_votor_msg_t), 0UL, 0UL, 0UL, test_stem ) );
+    FD_TEST( ctx->is_leader && !ctx->leader_parent_unconfirmed );
+    FD_TEST( count_sig( ctx, seq, REPLAY_SIG_BECAME_LEADER )==1UL && count_sig( ctx, seq, REPLAY_SIG_CONFIRM_PARENT )==(ulong)!active );
+    fd_became_leader_t const * became = last_sig( ctx, seq, REPLAY_SIG_BECAME_LEADER );
+    FD_TEST( became->slot==4UL && became->parent_unconfirmed==!active );
+    FD_TEST( became->slot_end_ns==( active ? ready_ns : frozen_ns ) + (long)ctx->leader_bank->f.slot_params.ns_per_slot
+                                  - (long)FD_TARGET_SLOT_ADJUSTMENT_NS - FD_TIME_TO_COMPLETE_BROADCAST_NS );
+    FD_LOG_NOTICE(( "bam active %d: %ld ms of the first slot left at ParentReady", active, ( became->slot_end_ns-ready_ns )/1000000L ));
+  }
+  FD_LOG_NOTICE(( "pass: test_flh_bam_waits_for_parent_ready" ));
+}
+
+/* Under Alpenglow, BAM does not change slot timing: with or without BAM a
    block ends at its ParentReady deadline less the production buffer and
    broadcast reserve, as Agave's block_timeout and the BAM node's pacer
    assume, with the adjusted tick duration. */
@@ -22,7 +68,7 @@ test_ag_bam_slot_timing( fd_wksp_t * wksp ) {
     fd_hash_t parent_dmr = { .ul = { 0xBA0000UL+enable } };
     setup_ag_root( ctx, &parent_dmr );
     setup_votor_input( ctx, wksp );
-    ctx->bam_enabled              = (int)enable;
+    ctx->bam_status_fseq          = enable ? bam_status_new( 0UL ) : NULL;
     mock_leader_for_slot_override  = 1; /* we lead the slot below */
     mock_leader_schedule_loaded    = 1;
     mock_slot_leader               = ctx->identity_pubkey[ 0 ];
@@ -64,6 +110,7 @@ main( int     argc,
   FD_TEST( wksp );
 
   test_ag_bam_slot_timing( wksp );
+  test_flh_bam_waits_for_parent_ready( wksp );
 
   FD_TEST( mock_store_view_success_cnt==mock_store_view_release_cnt );
 

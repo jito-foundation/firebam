@@ -329,7 +329,7 @@ metrics_write( fd_replay_tile_t * ctx ) {
     FD_MGAUGE_SET( REPLAY, ROOT_SLOT_DISTANCE, fd_ulong_sat_sub( ctx->reset_slot, ctx->consensus_root_slot ) );
   }
   FD_MGAUGE_SET( REPLAY, LAST_REWARDED_VOTE_SLOT, fd_ulong_if( ctx->metrics.voted_slot==ULONG_MAX, 0UL, ctx->metrics.voted_slot ) );
-  if( FD_UNLIKELY( ctx->bam_enabled ) ) replay_bam_metrics_write( ctx );
+  if( FD_UNLIKELY( ctx->bam_status_fseq ) ) replay_bam_metrics_write( ctx );
 
   FD_MGAUGE_SET( REPLAY, BANK_USED, fd_banks_pool_used_cnt( ctx->banks ) );
 
@@ -1784,6 +1784,7 @@ try_optimistic_leader( fd_replay_tile_t *        ctx,
   fd_bank_t const * parent = fd_banks_bank_query( ctx->banks, fd_block_id_ele_get_idx( ctx->block_id_arr, parent_ele ) );
   if( FD_UNLIKELY( !parent || parent->bank_seq!=parent_ele->bank_seq || parent->state!=FD_BANK_STATE_FROZEN ) ) return;
   if( FD_LIKELY( !FD_FEATURE_ACTIVE_BANK( parent, alpenglow_fast_leader_handover ) ) ) return;
+  if( FD_UNLIKELY( replay_bam_active( ctx ) ) ) return;
 
   *ctx->votor_leader = (fd_votor_leader_t){
     .slot            = slot,
