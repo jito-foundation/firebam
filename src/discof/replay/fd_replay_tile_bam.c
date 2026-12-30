@@ -1,4 +1,9 @@
-/* FireBAM replay metrics.  BAM does not change Alpenglow leader timing. */
+/* FireBAM replay metrics.  BAM does not change Alpenglow slot timing.
+
+   With BAM, replay skips optimistic leader starts (fast leader handover)
+   and leads from ParentReady.  A parent switch would discard batches
+   already reported to BAM as committed, and holding them until the
+   parent is confirmed would shorten BAM's first slot. */
 
 /* Report the adjusted duration of the slot replay last refreshed its
    epoch info from, which Alpenglow ticks use. */

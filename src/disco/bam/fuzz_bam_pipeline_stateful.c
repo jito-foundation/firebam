@@ -202,11 +202,11 @@ typedef struct {
   uchar poison      [ FD_BAM_MAX_TXN_PER_ATOMIC_BATCH ]; /* bam_fuzz_poison_t */
 } bam_fuzz_batch_spec_t;
 
-/* bam_fuzz_poison_set holds, keyed by seq_id+1, every batch delivered
-   with a poisoned member, and whether its seq_id was also delivered
-   clean (BAM_EVT_DUP_SEQ reuses one).  An event poisons at most
-   BAM_FUZZ_MAX_BATCHES batches under seq_ids not seen before, so the
-   set stays at most half full. */
+/* bam_fuzz_poison_set holds, keyed by seq_id+1, every batch delivered,
+   and whether it was ever delivered without a poisoned member: a seq_id
+   can be reused (BAM_EVT_DUP_SEQ), in either order.  An event delivers
+   at most BAM_FUZZ_MAX_BATCHES batches under seq_ids not seen before,
+   so the set stays at most half full. */
 
 typedef struct {
   ulong key;
@@ -879,12 +879,12 @@ bam_fuzz_deliver_specs( bam_fuzz_state_t *            f,
 
     ulong key = (ulong)specs[ i ].seq_id + 1UL;
     bam_fuzz_poison_set_t * known = bam_fuzz_poison_set_query( f->poison_set, key, NULL );
-    if( FD_UNLIKELY( poisoned && !known ) ) {
+    if( FD_LIKELY( !known ) ) {
       known = bam_fuzz_poison_set_insert( f->poison_set, key );
       FD_TEST( known );
       known->clean = 0;
     }
-    if( FD_UNLIKELY( !poisoned && known ) ) known->clean = 1;
+    if( FD_LIKELY( !poisoned ) ) known->clean = 1;
 
     batches[ i ] = (fd_bam_pb_atomic_txn_batch_t){0};
     batches[ i ].seq_id            = specs[ i ].seq_id;
