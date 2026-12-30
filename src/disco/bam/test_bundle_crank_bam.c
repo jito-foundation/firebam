@@ -29,6 +29,17 @@ test_payout_config_always_passed( void ) {
   memcpy( payout_config->b, g->validator_payout_config, 32UL );
   FD_TEST( !fd_memeq( payout_config, tip_receiver, 32UL ) );
 
+  /* Known answer: mainnet vote J1to5.. has a live payout config. */
+  do {
+    fd_acct_addr_t vote[1], expected[1];
+    FD_TEST( fd_base58_decode_32( "J1to5o1Q7W7Y2Q7zpETTezv3DyzPMHKDg66X2nZPMr4X", vote->b     ) );
+    FD_TEST( fd_base58_decode_32( "F4spYvM91EAdADEWvrabjtxMT4PBiysrG3RjUeATawMa", expected->b ) );
+    fd_bundle_crank_gen_t k[1];
+    fd_bundle_crank_gen_init( k, _4R3gSG8BpU4t19KYj8CfnbtRpnT8gtk4dvTHxVRwc2r7, _T1pyyaTNZsKv2WcRAB8oVnk93mLJw2XzjtVYqCsaHqt,
+                              vote, _GZctHpWXmsZC1YHACTGGcHhYxjdRqQvTpYkb9LMvxDib, "NONE", 0UL );
+    FD_TEST( fd_memeq( k->validator_payout_config, expected->b, 32UL ) );
+  } while(0);
+
   /* The payout config is seeded by the vote account alone, so unlike
      the tip receiver it does not move with the epoch. */
   fd_bundle_crank_get_addresses( g, 741UL, tip_payment_config, tip_receiver );
