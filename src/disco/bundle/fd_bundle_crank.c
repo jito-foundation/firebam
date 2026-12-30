@@ -15,8 +15,8 @@ static const fd_bundle_crank_3_t fd_bundle_crank_3_base[1] = {{
     .sig_cnt         =  1,
     ._sig_cnt        =  1,
     .ro_signed_cnt   =  0,
-    .ro_unsigned_cnt =  5,
-    .acct_addr_cnt   = 21,
+    .ro_unsigned_cnt =  6,
+    .acct_addr_cnt   = 22,
 
     .system_program         = { SYS_PROG_ID            },
     .compute_budget_program = { COMPUTE_BUDGET_PROG_ID },
@@ -33,8 +33,8 @@ static const fd_bundle_crank_3_t fd_bundle_crank_3_base[1] = {{
 
     .init_tip_distribution_acct = {
         .prog_id = 20,
-        .acct_cnt = 5,
-        .acct_idx = { 9, 13, 15, 0, 19 },
+        .acct_cnt = 6,
+        .acct_idx = { 9, 13, 15, 0, 19, 21 },
         .data_sz = 43,
         .ix_discriminator = { FD_BUNDLE_CRANK_DISC_INIT_TIP_DISTR },
     },
@@ -69,9 +69,10 @@ static const fd_bundle_crank_3_t fd_bundle_crank_3_base[1] = {{
     .tip_payment_program             =  { 0 },
 
     /* Fields that depend on the validator configuration: */
-    .authorized_voter       = { 0 },
-    .validator_vote_account = { 0 },
-    .memo.memo              = { 0 },
+    .authorized_voter         = { 0 },
+    .validator_vote_account   = { 0 },
+    .validator_payout_config  = { 0 },
+    .memo.memo                = { 0 },
     .init_tip_distribution_acct.merkle_root_upload_authority = { 0 },
     .init_tip_distribution_acct.commission_bps               = 0,
     .init_tip_distribution_acct.bump                         = 0,
@@ -228,6 +229,22 @@ fd_bundle_crank_gen_init( void                 * mem,
                                                                 (fd_pubkey_t *)g->crank3->tip_distribution_program_config, out_bump, cerr ) );
   } while( 0 );
 
+  /* The validator payout config, unlike the tip distribution account,
+     is seeded by the vote account alone and so does not change with the
+     epoch. */
+  do {
+    uchar const * seeds[2] = {
+      (uchar const *)"VALIDATOR_PAYOUT_CONFIG",
+      (uchar const *)g->crank3->validator_vote_account
+    };
+    ulong seed_szs[2] = { 23UL, 32UL };
+    uchar out_bump[1];
+    FD_TEST( FD_PUBKEY_SUCCESS==fd_pubkey_find_program_address( (fd_pubkey_t const *)tip_distribution_program_addr,
+                                                                2UL, seeds, seed_szs,
+                                                                (fd_pubkey_t *)g->validator_payout_config, out_bump, cerr ) );
+    memcpy( g->crank3->validator_payout_config, g->validator_payout_config, 32UL );
+  } while( 0 );
+
   /* Populate crank2 from crank3 */
   memcpy( g->crank2->tip_payment_accounts,            g->crank3->tip_payment_accounts,            8UL*32UL );
   memcpy( g->crank2->tip_distribution_program_config, g->crank3->tip_distribution_program_config,     32UL );
@@ -302,6 +319,11 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
 
   if( FD_UNLIKELY( pidx_map_key_inval( *new_block_builder ) ) ) {
     FD_LOG_WARNING(( "Found null block builder pubkey.  Refusing to crank bundles." ));
+    return ULONG_MAX;
+  }
+
+  if( FD_UNLIKELY( fd_memeq( new_block_builder, gen->validator_payout_config, sizeof(fd_acct_addr_t) ) ) ) {
+    FD_LOG_WARNING(( "New block builder is the validator payout config.  Refusing to crank bundles." ));
     return ULONG_MAX;
   }
 
@@ -429,6 +451,20 @@ fd_bundle_crank_generate( fd_bundle_crank_gen_t                       * gen,
     gen->crank3->old_block_builder[2] = gen->crank3->old_tip_receiver[2]+1;
     gen->crank2->old_block_builder[2] = gen->crank2->old_tip_receiver[2]+1;
     if( FD_UNLIKELY( old_bb_pidx->idx==swap2_unused_idx ) ) old_bb_pidx = dummy1;
+  }
+
+  if( FD_UNLIKELY( swap3 ) ) {
+    uchar * acct21     = gen->crank3->validator_payout_config;
+    ulong   payout_idx = 21UL;
+    if(      FD_UNLIKELY( fd_memeq( gen->crank3->old_tip_receiver,  gen->validator_payout_config, 32UL ) ) ) payout_idx = 11UL;
+    else if( FD_UNLIKELY( fd_memeq( gen->crank3->old_block_builder, gen->validator_payout_config, 32UL ) ) ) payout_idx = 12UL;
+    memcpy( acct21, gen->validator_payout_config, 32UL );
+    if( FD_UNLIKELY( payout_idx!=21UL ) ) {
+      memset( acct21, (char)0xDD, 32UL );
+      acct21[0] = (uchar)(gen->crank3->old_tip_receiver [0]+1);
+      acct21[1] = (uchar)(gen->crank3->old_block_builder[1]+1);
+    }
+    gen->crank3->init_tip_distribution_acct.acct_idx[5] = (uchar)payout_idx;
   }
 
   gen->crank3->change_tip_receiver.acct_idx [1] = (uchar)(old_tr_pidx->idx);

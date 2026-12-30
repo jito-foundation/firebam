@@ -27,6 +27,8 @@ $(call make-unit-test,test_resolv_tile_bam,test_resolv_tile_bam,fd_discof fd_dis
 $(call run-unit-test,test_resolv_tile_bam)
 $(call make-unit-test,test_pack_bam,test_pack_bam,fd_disco fd_ballet fd_util)
 $(call run-unit-test,test_pack_bam)
+$(call make-unit-test,test_bundle_crank_bam,test_bundle_crank_bam,fd_disco fd_flamenco fd_ballet fd_util)
+$(call run-unit-test,test_bundle_crank_bam)
 $(call make-unit-test,test_execle_tile_bam,test_execle_tile_bam test_bam_motor_fixture,fd_discof fd_disco fd_choreo fd_flamenco_test fd_flamenco fd_reedsol fd_waltz fd_tango fd_ballet fd_util)
 $(call run-unit-test,test_execle_tile_bam)
 $(call make-unit-test,test_bundle_exec_bam,test_bundle_exec_bam,fd_flamenco_test fd_flamenco fd_ballet fd_util)
