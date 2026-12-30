@@ -2324,13 +2324,13 @@ test_alloc_cost_model( void ) {
       FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==cases[ c ][ 1 ] );
     }
   }
-  ulong valid2[ 2 ] = { TEN_MIB, TEN_MIB }, valid3[ 3 ] = { TEN_MIB, TEN_MIB, 100UL }, mixed[ 2 ] = { TEN_MIB, TEN_MIB+1UL };
+  ulong valid2[ 2 ] = { TEN_MIB, TEN_MIB }, valid3[ 3 ] = { TEN_MIB, TEN_MIB, 100UL }, mixed[ 3 ] = { TEN_MIB, TEN_MIB+1UL, TEN_MIB };
   make_sys_alloc_txn( txnp, 100UL, 8U, valid2, 2UL );
   FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==2UL*TEN_MIB );
   make_sys_alloc_txn( txnp, 101UL, 8U, valid3, 3UL );
   FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==2UL*TEN_MIB );
-  make_sys_alloc_txn( txnp, 102UL, 8U, mixed,  2UL );
-  FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==0UL );
+  make_sys_alloc_txn( txnp, 102UL, 8U, mixed,  3UL ); /* only the allocation before the failing one */
+  FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==TEN_MIB );
 
   /* Each System instruction (14 is unknown), allocating nothing itself
      and with a 1-byte invalid UTF-8 seed, ahead of a 10 MiB
@@ -2354,10 +2354,10 @@ test_alloc_cost_model( void ) {
       FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==(c ? 0UL : TEN_MIB) );
     }
   }
-  /* A failing System instruction zeroes the transaction wherever it sits. */
+  /* An allocation ahead of one that fails to decode stays charged. */
   make_sys_alloc_txn( txnp, 400UL, 0U, valid2, 2UL );
   TXN(txnp)->instr[ 1 ].data_sz = (ushort)( TXN(txnp)->instr[ 1 ].data_sz - 1U );
-  FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==0UL );
+  FD_TEST( fd_pack_compute_cost( TXN(txnp), txnp->payload, NULL, NULL, NULL, NULL, &alloc )>0UL && alloc==TEN_MIB );
 }
 
 /* Reproduces MEV-13419: failed >10 MiB allocs charge 0, and a 2,700-bundle

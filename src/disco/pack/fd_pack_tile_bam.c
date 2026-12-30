@@ -1108,7 +1108,8 @@ pack_tile_bam_batch_after_frag( fd_pack_ctx_t *     ctx,
   if( FD_UNLIKELY( pre_insert_duplicate_reject ) ) {
     fd_pack_insert_bundle_cancel( ctx->pack, ctx->current_bundle->bundle, ctx->current_bundle->txn_cnt );
   } else {
-    /* A slot-deferred batch cannot run before slot end retires it, so
+    /* A slot-deferred batch never runs: pack_tile_bam_end_slot retires
+       it before fd_pack_end_block would make it runnable again.  So
        evicting one loses nothing even if this insert is then rejected. */
     while( FD_UNLIKELY( fd_pack_bam_needs_room( ctx->pack, ctx->current_bundle->txn_cnt ) ||
                         ctx->bam_work_cnt>=ctx->bam_work_max ) ) {
