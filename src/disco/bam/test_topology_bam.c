@@ -198,11 +198,14 @@ test_generated_crank_authorization( fd_topo_tile_t const * pack,
     old.block_builder->b[0] = 10;
     fd_acct_addr_t none = { .b={0} };
     fd_acct_addr_t owner = create ? none : tip_distribution;
-    fd_acct_addr_t payout_owner = payout ? tip_distribution : none;
+    /* Until jito-programs#182 is live, anyone can point the old tip
+       receiver at our payout config; the sign tile halts on a refused
+       crank. */
+    if( payout ) fd_memcpy( old.tip_receiver, gen->validator_payout_config, 32UL );
     uchar payload[FD_TXN_MTU];
     uchar txn_buf[FD_TXN_MAX_SZ] __attribute__((aligned(8)));
     fd_txn_t * txn = (fd_txn_t *)txn_buf;
-    ulong payload_sz = fd_bundle_crank_generate( gen, &old, &builder, &identity, &owner, &payout_owner,
+    ulong payload_sz = fd_bundle_crank_generate( gen, &old, &builder, &identity, &owner,
                                                 740UL, 19UL, payload, txn );
     FD_TEST( payload_sz==(create ? FD_BUNDLE_CRANK_3_SZ : FD_BUNDLE_CRANK_2_SZ) );
     FD_TEST( txn->signature_cnt==1U && txn->message_off==65U );

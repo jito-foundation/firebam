@@ -144,9 +144,9 @@ test_bam_tip_preseed( void ) {
   static uchar payload[ FD_TXN_MTU ];
   static uchar txn[ FD_TXN_MAX_SZ ] __attribute__((aligned(alignof(fd_txn_t))));
   fd_acct_addr_t const * identity = (fd_acct_addr_t const *)options->identity_pubkey.uc;
-  FD_TEST( fd_bundle_crank_generate( gen, config, &builder, identity, &owner, &owner, 0UL, 3UL, payload, (fd_txn_t *)txn )==sizeof(fd_bundle_crank_3_t) );
+  FD_TEST( fd_bundle_crank_generate( gen, config, &builder, identity, &owner, 0UL, 3UL, payload, (fd_txn_t *)txn )==sizeof(fd_bundle_crank_3_t) );
   fd_bundle_crank_apply( gen, config, &builder, &owner, 0UL, 3UL );
-  FD_TEST( !fd_bundle_crank_generate( gen, config, &builder, identity, &owner, &owner, 0UL, 3UL, payload, (fd_txn_t *)txn ) );
+  FD_TEST( !fd_bundle_crank_generate( gen, config, &builder, identity, &owner, 0UL, 3UL, payload, (fd_txn_t *)txn ) );
 }
 
 int
