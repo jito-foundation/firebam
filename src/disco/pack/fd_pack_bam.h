@@ -147,6 +147,21 @@ ulong fd_pack_delete_bam_bundle( fd_pack_t *              pack,
                                  uint                     seq_id,
                                  ushort                   scheduler_gen );
 
+/* fd_pack_bam_needs_room returns 1 when inserting txn_cnt bundle
+   transactions would exceed pending_bundles's half-depth cap or pack's
+   total pending capacity. */
+int fd_pack_bam_needs_room( fd_pack_t const * pack,
+                            ulong             txn_cnt );
+
+/* fd_pack_pop_deferred_bam_bundle deletes the oldest slot-deferred
+   non-initializer BAM bundle within a bounded O(1) scan, writes its
+   identity, and returns its transaction count (or 0 if none is found).
+   Does not advance fd_pack_bundle_evicted_cnt. */
+ulong fd_pack_pop_deferred_bam_bundle( fd_pack_t *        pack,
+                                       fd_ed25519_sig_t * out_sig0,
+                                       uint *             out_seq_id,
+                                       ushort *           out_scheduler_gen );
+
 /* fd_pack_delete_non_bam_bundles deletes every pending bundle that is
    neither a BAM bundle nor an initializer bundle, i.e. Block Engine
    bundles, pre-rotation ones included.  Returns the number of

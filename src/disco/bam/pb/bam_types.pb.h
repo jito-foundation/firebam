@@ -95,6 +95,7 @@ typedef struct fd_bam_pb_leader_state {
   ulong slot;
   uint tick;
   uint slot_cu_budget_remaining;
+  uint slot_tail_remaining_us;
 } fd_bam_pb_leader_state_t;
 
 typedef struct fd_bam_pb_packet_flags {
@@ -209,6 +210,7 @@ typedef struct fd_bam_pb_bam_config {
 #define FD_BAM_PB_LEADER_STATE_SLOT_TAG 1
 #define FD_BAM_PB_LEADER_STATE_TICK_TAG 2
 #define FD_BAM_PB_LEADER_STATE_SLOT_CU_BUDGET_REMAINING_TAG 3
+#define FD_BAM_PB_LEADER_STATE_SLOT_TAIL_REMAINING_US_TAG 4
 #define FD_BAM_PB_PACKET_FLAGS_SIMPLE_VOTE_TX_TAG 1
 #define FD_BAM_PB_PACKET_FLAGS_REVERT_ON_ERROR_TAG 2
 #define FD_BAM_PB_META_SIZE_TAG 1

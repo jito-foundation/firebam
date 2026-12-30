@@ -357,18 +357,20 @@ At least one of `--enable`, `--disable`, `--url`, or `--sni` is required.
 
 ```bash
 $ firedancer set-bam --config ./src/app/firedancer/config/testnet-bam.toml \
-    --enable --url http://testnet.bam.jito.wtf:50055
+    --enable --url https://testnet.registry.bam.jito.wtf/v1/nodes
 ```
 
 ## `get-bam`
-Prints the running validator's BAM enable state, URL, and SNI override.
+Prints the running validator's BAM enable state, URL, and SNI override,
+and with a registry URL the node in use.
 It has the same startup and `--config` requirements as `set-bam`.
 
 ```bash
 $ firedancer get-bam --config ./src/app/firedancer/config/testnet-bam.toml
 enabled=true
-url=http://testnet.bam.jito.wtf:50055
+url=https://testnet.registry.bam.jito.wtf/v1/nodes
 sni=(default)
+node=203.0.113.7:50056
 ```
 
 ## `add-authorized-voter`

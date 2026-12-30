@@ -1784,6 +1784,7 @@ try_optimistic_leader( fd_replay_tile_t *        ctx,
   fd_bank_t const * parent = fd_banks_bank_query( ctx->banks, fd_block_id_ele_get_idx( ctx->block_id_arr, parent_ele ) );
   if( FD_UNLIKELY( !parent || parent->bank_seq!=parent_ele->bank_seq || parent->state!=FD_BANK_STATE_FROZEN ) ) return;
   if( FD_LIKELY( !FD_FEATURE_ACTIVE_BANK( parent, alpenglow_fast_leader_handover ) ) ) return;
+  if( FD_UNLIKELY( ctx->bam_enabled ) ) return; /* see fd_replay_tile_bam.c */
 
   *ctx->votor_leader = (fd_votor_leader_t){
     .slot            = slot,

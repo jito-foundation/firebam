@@ -1751,13 +1751,20 @@ telemetry = true
         # A URL with a path, such as "https://registry.example/v1/nodes",
         # is a registry: a list of BAM nodes in the format jito-solana
         # reads.  The list is fetched every 30 to 60 seconds, or every 2
-        # seconds while BAM is not connected.  Each listed node is timed
-        # with three GetBuilderConfig calls, and the fastest one that
-        # answers within 30 ms is dialed.  If it has no healthy session
-        # after 20 seconds, the next fastest is dialed.  A healthy
-        # session is kept even after its node leaves the list.  Nodes
-        # are dialed over TLS by IP address.  `get-bam` shows the node in
-        # use.
+        # seconds while BAM is not connected and this validator has a
+        # leader slot this epoch.  Each listed node is timed with three
+        # GetBuilderConfig calls, and the fastest one that answers within
+        # 30 ms is dialed.  If it has no healthy session after 20
+        # seconds, the next fastest is dialed.  A healthy session is kept
+        # even after its node leaves the list.  Nodes are dialed over TLS
+        # by IP address.  `get-bam` shows the node in use.
+        #
+        # A node URL on a Jito BAM DNS name, such as
+        # "http://mainnet.bam.jito.wtf:50055" or
+        # "http://ams.mainnet.bam.jito.wtf:50055", follows the Jito
+        # registry of that cluster instead, since Jito is repointing
+        # its regional BAM names at the registry.  To pin one node, use
+        # its IP address.
         #
         # TLS certificates of BAM nodes and registries are always
         # verified against the CA certs in /etc/ssl/certs, so an https or
@@ -2409,8 +2416,10 @@ telemetry = true
     [development.bam]
         # Maximum Protobuf message size in KiB, sizing the BAM gRPC
         # buffers as for [development.bundle].  Must be at least 256 KiB
-        # so one maximum scheduler response fits.
-        buffer_size_kib = 256
+        # so one maximum scheduler response fits.  Also the SO_RCVBUF of
+        # the BAM socket (clamped to net.core.rmem_max), which caps
+        # throughput at about one buffer per round trip.
+        buffer_size_kib = 4096
 
         # Append BAM TLS keys in NSS SSLKEYLOGFILE format to this file,
         # for decrypting packet captures.  Empty disables key logging.

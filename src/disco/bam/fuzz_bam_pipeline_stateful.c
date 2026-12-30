@@ -202,11 +202,11 @@ typedef struct {
   uchar poison      [ FD_BAM_MAX_TXN_PER_ATOMIC_BATCH ]; /* bam_fuzz_poison_t */
 } bam_fuzz_batch_spec_t;
 
-/* bam_fuzz_poison_set holds, keyed by seq_id+1, every batch delivered
-   with a poisoned member, and whether its seq_id was also delivered
-   clean (BAM_EVT_DUP_SEQ reuses one).  An event poisons at most
-   BAM_FUZZ_MAX_BATCHES batches under seq_ids not seen before, so the
-   set stays at most half full. */
+/* bam_fuzz_poison_set holds, keyed by seq_id+1, every batch delivered,
+   and whether it was ever delivered without a poisoned member: a seq_id
+   can be reused (BAM_EVT_DUP_SEQ), in either order.  An event delivers
+   at most BAM_FUZZ_MAX_BATCHES batches under seq_ids not seen before,
+   so the set stays at most half full. */
 
 typedef struct {
   ulong key;
@@ -536,7 +536,7 @@ bam_fuzz_ingest_pack_outputs( bam_fuzz_state_t *     f,
     if( FD_UNLIKELY( client &&
                      ( !fd_h2_rbuf_is_empty( client->frame_tx ) ||
                        ( client->request_stream && client->request_tx_op->chunk_sz ) ) ) ) {
-      test_bam_expect_leader_state( state, leader->slot, leader->tick, leader->slot_cu_budget_remaining );
+      test_bam_expect_leader_state( state, leader->slot, leader->tick, fd_bam_slot_tail_remaining_us( leader->slot_end_ns, fd_bam_now() ), leader->slot_cu_budget_remaining );
     }
   }
 
@@ -879,12 +879,12 @@ bam_fuzz_deliver_specs( bam_fuzz_state_t *            f,
 
     ulong key = (ulong)specs[ i ].seq_id + 1UL;
     bam_fuzz_poison_set_t * known = bam_fuzz_poison_set_query( f->poison_set, key, NULL );
-    if( FD_UNLIKELY( poisoned && !known ) ) {
+    if( FD_LIKELY( !known ) ) {
       known = bam_fuzz_poison_set_insert( f->poison_set, key );
       FD_TEST( known );
       known->clean = 0;
     }
-    if( FD_UNLIKELY( !poisoned && known ) ) known->clean = 1;
+    if( FD_LIKELY( !poisoned ) ) known->clean = 1;
 
     batches[ i ] = (fd_bam_pb_atomic_txn_batch_t){0};
     batches[ i ].seq_id            = specs[ i ].seq_id;
@@ -1009,7 +1009,7 @@ bam_fuzz_drain_leader_state( bam_fuzz_state_t * f ) {
 
   state->bam_leader_pending = 0U;
   fd_bam_leader_state_t const * ls = &state->bam_leader_state;
-  test_bam_expect_leader_state( state, ls->slot, ls->tick, ls->slot_cu_budget_remaining );
+  test_bam_expect_leader_state( state, ls->slot, ls->tick, fd_bam_slot_tail_remaining_us( ls->slot_end_ns, fd_bam_now() ), ls->slot_cu_budget_remaining );
 }
 
 static void
