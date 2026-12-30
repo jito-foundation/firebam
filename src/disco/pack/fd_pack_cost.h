@@ -290,15 +290,24 @@ fd_pack_compute_cost( fd_txn_t const * txn,
     else if( FD_UNLIKELY( in_tbl==system_program_row ) ) {
       ulong discriminant = ULONG_MAX;
       uchar const * base = payload + txn->instr[i].data_off;
-      if( FD_UNLIKELY( data_sz<12UL ) ) continue;
+      if( FD_UNLIKELY( data_sz<4UL ) ) { alloc_invalid = 1; continue; }
       discriminant = FD_LOAD( uint, base );
       base += sizeof(uint);     data_sz -= sizeof(uint);
       ulong seed_len;
-      ulong space = 0UL;
+      ulong space = ULONG_MAX; /* until the instruction decodes */
       switch( discriminant ) {
         case 0UL: /* FD_SYSTEM_PROGRAM_INSTR_CREATE_ACCOUNT */
-          if( FD_UNLIKELY( data_sz<8UL+8UL ) ) break;
+          if( FD_UNLIKELY( data_sz<8UL+8UL+32UL ) ) break;
           space = FD_LOAD( ulong, base+8UL );
+          break;
+        case 1UL: /* FD_SYSTEM_PROGRAM_INSTR_ASSIGN */
+        case 6UL: /* FD_SYSTEM_PROGRAM_INSTR_INITIALIZE_NONCE_ACCOUNT */
+        case 7UL: /* FD_SYSTEM_PROGRAM_INSTR_AUTHORIZE_NONCE_ACCOUNT */
+          if( FD_LIKELY( data_sz>=32UL ) ) space = 0UL;
+          break;
+        case 2UL: /* FD_SYSTEM_PROGRAM_INSTR_TRANSFER */
+        case 5UL: /* FD_SYSTEM_PROGRAM_INSTR_WITHDRAW_NONCE_ACCOUNT */
+          if( FD_LIKELY( data_sz>=8UL ) ) space = 0UL;
           break;
         case 3UL: /* FD_SYSTEM_PROGRAM_INSTR_CREATE_ACCOUNT_WITH_SEED */
           if( FD_UNLIKELY( data_sz<32UL+8UL ) ) break;
@@ -306,7 +315,7 @@ fd_pack_compute_cost( fd_txn_t const * txn,
           base += 32UL+8UL;     data_sz -= 32UL+8UL;
           if( FD_UNLIKELY( data_sz<seed_len ) ) break;
           base += seed_len;     data_sz -= seed_len;
-          if( FD_UNLIKELY( data_sz<(8UL+8UL) ) ) break;
+          if( FD_UNLIKELY( data_sz<(8UL+8UL+32UL) ) ) break;
           space = FD_LOAD( ulong, base+8UL );
           break;
         case 8UL: /* FD_SYSTEM_PROGRAM_INSTR_ALLOCATE */
@@ -319,23 +328,39 @@ fd_pack_compute_cost( fd_txn_t const * txn,
           base += 32UL+8UL;     data_sz -= 32UL+8UL;
           if( FD_UNLIKELY( data_sz<seed_len ) ) break;
           base += seed_len;     data_sz -= seed_len;
-          if( FD_UNLIKELY( data_sz<8UL ) ) break;
+          if( FD_UNLIKELY( data_sz<8UL+32UL ) ) break;
           space = FD_LOAD( ulong, base );
           break;
+        case 10UL:   /* FD_SYSTEM_PROGRAM_INSTR_ASSIGN_WITH_SEED */
+        case 11UL: { /* FD_SYSTEM_PROGRAM_INSTR_TRANSFER_WITH_SEED */
+          ulong pre = discriminant==10UL ? 32UL+8UL : 8UL+8UL; /* base or lamports, seed_len */
+          if( FD_UNLIKELY( data_sz<pre ) ) break;
+          seed_len = FD_LOAD( ulong, base+pre-8UL );
+          if( FD_UNLIKELY( data_sz-pre<seed_len ) ) break;
+          if( FD_LIKELY( data_sz-pre-seed_len>=32UL ) ) space = 0UL;
+          break;
+        }
         case 13UL: /* create_account_allow_prefund */
           /* Agave returns 0 here until the feature gate has been
              activated.  Rather than feature gate this, we just act
              conservatively. */
-          if( FD_UNLIKELY( data_sz<8UL+8UL ) ) break;
+          if( FD_UNLIKELY( data_sz<8UL+8UL+32UL ) ) break;
           space = FD_LOAD( ulong, base+8UL );
           break;
-        default:
+        default: /* ADVANCE_NONCE_ACCOUNT, UPGRADE_NONCE_ACCOUNT, unknown */
+          space = 0UL;
           break;
       }
-      /* Match runtime cost tracker: any System allocation > 10 MiB fails
-         execution and contributes 0 bytes to the block allocation budget. */
-      if( FD_UNLIKELY( space>MAX_ALLOC_PER_ACCT ) ) alloc_invalid = 1;
-      else                                          allocated_data += space;
+      /* Stop counting at the first System instruction that allocates
+         over 10 MiB or fails to decode, as execution stops there.  The
+         runtime cost tracker charges such a transaction 0 bytes, but
+         the allocations before it were already zero-filled, so they
+         stay charged.  Decoding fails here only for a known instruction
+         shorter than its layout: unknown discriminants, seed UTF-8 and
+         the FD_TXN_MTU_V0 decode limit are not checked, which can only
+         overestimate. */
+      alloc_invalid |= space>MAX_ALLOC_PER_ACCT;
+      if( FD_LIKELY( !alloc_invalid ) ) allocated_data += space;
 #if FD_PACK_COST_USE_TRUE_ALLOC_BOUND
     } else if( FD_UNLIKELY( in_tbl==upgradeable_loader_row ) ) {
       ulong discriminant = ULONG_MAX;
@@ -383,7 +408,7 @@ fd_pack_compute_cost( fd_txn_t const * txn,
      allocation. See
      https://github.com/anza-xyz/agave/blob/2a61a3ecd417b0515c0b2f322d0128394f20626b/cost-model/src/cost_model.rs#L317-L318
    */
-  allocated_data = fd_ulong_if( alloc_invalid, 0UL, fd_ulong_min( allocated_data, MAX_ALLOC ) );
+  allocated_data = fd_ulong_min( allocated_data, MAX_ALLOC );
 #undef MAX_ALLOC_PER_ACCT
 #undef MAX_ALLOC
 #undef DEFAULT_ALLOC
