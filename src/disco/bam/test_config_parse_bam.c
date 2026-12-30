@@ -4,7 +4,6 @@
 
 #include "../../app/shared/fd_config_private.h"
 #include "../../ballet/toml/fd_toml.h"
-#include "fd_bam_types.h"
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -71,14 +70,14 @@ test_bam_config( void ) {
   FD_TEST( fd_toml_parse( cfg_str_bam_invalid, sizeof(cfg_str_bam_invalid)-1, pod, scratch, sizeof(scratch), NULL ) == FD_TOML_SUCCESS );
   FD_TEST( !fd_config_extract_pod( pod, config ) );
 
-  /* BAM defaults: the gRPC buffer is at its floor, and the default
-     config validates with BAM enabled. */
+  /* BAM defaults: the gRPC buffer leaves room for a remote BAM node,
+     and the default config validates with BAM enabled. */
 
   memset( config, 0, sizeof(config_t) );
   pod = fd_pod_join( fd_pod_new( pod_mem, sizeof(pod_mem) ) );
   FD_TEST( fd_toml_parse( firedancer_default_config, firedancer_default_config_sz, pod, scratch, sizeof(scratch), NULL ) == FD_TOML_SUCCESS );
   FD_TEST( fd_config_extract_pod( pod, config ) == config );
-  FD_TEST( ((ulong)config->bam.development.buffer_size_kib<<10)==FD_BAM_GRPC_MIN_BUF_SZ );
+  FD_TEST( config->bam.development.buffer_size_kib==4096U );
   config->bam.tiles.enabled = 1;
   fd_config_validate( config );
 

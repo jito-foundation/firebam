@@ -2417,7 +2417,13 @@ telemetry = true
         # Maximum Protobuf message size in KiB, sizing the BAM gRPC
         # buffers as for [development.bundle].  Must be at least 256 KiB
         # so one maximum scheduler response fits.
-        buffer_size_kib = 256
+        #
+        # This is also the SO_RCVBUF of the BAM socket, which caps
+        # throughput at about one buffer per round trip.  Keep it well
+        # above bandwidth times RTT to the BAM node.  The kernel silently
+        # clamps it to net.core.rmem_max, which the sysctl configure
+        # stage raises.
+        buffer_size_kib = 4096
 
         # Append BAM TLS keys in NSS SSLKEYLOGFILE format to this file,
         # for decrypting packet captures.  Empty disables key logging.
