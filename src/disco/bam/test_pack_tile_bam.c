@@ -23,12 +23,16 @@ FD_IMPORT_BINARY( test_pack_tile_non_vote,    "src/ballet/txn/fixtures/transacti
 #define fd_pack_insert_bundle_cancel test_fd_pack_insert_bundle_cancel
 #define fd_pack_contains_bam_bundle test_fd_pack_contains_bam_bundle
 #define fd_pack_delete_bam_bundle test_fd_pack_delete_bam_bundle
+#define fd_pack_bam_needs_room test_fd_pack_bam_needs_room
+#define fd_pack_pop_deferred_bam_bundle test_fd_pack_pop_deferred_bam_bundle
 #define fd_pack_delete_non_bam_bundles test_fd_pack_delete_non_bam_bundles
 /* The tip crank signs initializers through the sign tile. */
 #define fd_keyguard_client_sign test_fd_keyguard_client_sign
 #include "../pack/fd_pack_tile.c"
 #undef fd_keyguard_client_sign
 #undef fd_pack_delete_non_bam_bundles
+#undef fd_pack_pop_deferred_bam_bundle
+#undef fd_pack_bam_needs_room
 #undef fd_pack_delete_bam_bundle
 #undef fd_pack_contains_bam_bundle
 #undef fd_pack_insert_bundle_cancel
@@ -49,6 +53,8 @@ ulong fd_pack_delete_transaction( fd_pack_t *, fd_ed25519_sig_t const * );
 void fd_pack_insert_bundle_cancel( fd_pack_t *, fd_txn_e_t * const *, ulong );
 int fd_pack_contains_bam_bundle( fd_pack_t const *, fd_ed25519_sig_t const *, uint, ushort, int );
 ulong fd_pack_delete_bam_bundle( fd_pack_t *, fd_ed25519_sig_t const *, uint, ushort );
+int fd_pack_bam_needs_room( fd_pack_t const *, ulong );
+ulong fd_pack_pop_deferred_bam_bundle( fd_pack_t *, fd_ed25519_sig_t *, uint *, ushort * );
 ulong fd_pack_delete_non_bam_bundles( fd_pack_t * );
 
 #include "../topo/fd_topob.h"
@@ -164,6 +170,22 @@ test_fd_pack_delete_bam_bundle( fd_pack_t *              pack,
   if( FD_UNLIKELY( test_delete_use_real_pack ) )
     return fd_pack_delete_bam_bundle( pack, sig0, seq_id, scheduler_gen );
   return 1UL;
+}
+
+int
+test_fd_pack_bam_needs_room( fd_pack_t const * pack,
+                             ulong             txn_cnt ) {
+  return test_insert_fini_use_real_pack ? fd_pack_bam_needs_room( pack, txn_cnt ) : 0;
+}
+
+ulong
+test_fd_pack_pop_deferred_bam_bundle( fd_pack_t *        pack,
+                                      fd_ed25519_sig_t * out_sig0,
+                                      uint *             out_seq_id,
+                                      ushort *           out_scheduler_gen ) {
+  return test_delete_use_real_pack
+      ? fd_pack_pop_deferred_bam_bundle( pack, out_sig0, out_seq_id, out_scheduler_gen )
+      : 0UL;
 }
 
 ulong
@@ -2729,6 +2751,10 @@ test_pack_callbacks_leader( test_pack_callbacks_t * e,
   test_pack_callbacks_leader_on( e, slot, 0 );
 }
 
+/* Nonzero: inserted transactions Allocate this many bytes instead of
+   transferring. */
+static ulong test_pack_callbacks_alloc_sz;
+
 static void
 test_pack_callbacks_insert_with_payer( test_pack_callbacks_t * e,
                             uint                    seq_id,
@@ -2740,6 +2766,10 @@ test_pack_callbacks_insert_with_payer( test_pack_callbacks_t * e,
   test_pack_tile_make_d18_poc_txns( invalid, txn );
   test_pack_tile_fill_sig( txn->payload+1UL, (uchar)seq_id );
   txn->payload[ TXN(txn)->acct_addr_off ] ^= payer_seed;
+  if( test_pack_callbacks_alloc_sz ) { /* the transfer is the last 12 bytes */
+    FD_STORE( uint,  txn->payload+txn->payload_sz-12UL, 8U ); /* System Allocate */
+    FD_STORE( ulong, txn->payload+txn->payload_sz-8UL,  test_pack_callbacks_alloc_sz );
+  }
   uchar resolved[ FD_TPU_RESOLVED_MTU ] __attribute__((aligned(FD_CHUNK_ALIGN)));
   ulong leader_slot = e->h->ctx->leader_slot;
   ulong sz = test_pack_tile_prepare_resolv_frag( e->h, resolved, txn->payload, txn->payload_sz, FD_TXN_M_TPU_SOURCE_BAM, reference_block_height );
@@ -4375,6 +4405,50 @@ test_pack_tile_unprivileged_init_maps_replay_feedback( void ) {
   while( test_pack_init_alloc_cnt ) free( test_pack_init_allocs[ --test_pack_init_alloc_cnt ] );
 }
 
+/* When bam_work, or pack's half-depth bundle cap, is full of
+   slot-deferred batches (10 MiB allocations once the block allocation
+   budget is nearly spent), a fresh batch evicts the oldest deferred one
+   with CONTAINER_FULL and schedules. */
+static void
+test_pack_tile_bam_full_tracking_evicts_deferred( void ) {
+  for( int pack_cap=0; pack_cap<2; pack_cap++ ) {
+    test_pack_callbacks_t e[1];
+    fd_pack_ctx_t * ctx = test_pack_callbacks_new( e, FD_PACK_STRATEGY_BALANCED );
+    if( !pack_cap ) { /* pack_depth/2 above bam_work_max, as in production */
+      fd_pack_delete( fd_pack_leave( ctx->pack ) );
+      free( e->pack_mem );
+      ctx->pack = test_pack_tile_real_pack_new( 64UL, 2UL, e->rng, &e->pack_mem );
+    }
+    ulong defer_cnt = pack_cap ? TEST_PACK_TILE_BAM_WORK_CAP/2UL : TEST_PACK_TILE_BAM_WORK_CAP;
+    test_pack_callbacks_leader( e, 104UL );
+    test_pack_callbacks_alloc_sz = 10UL<<20;
+    for( uint k=0U; k<9U; k++ ) { /* leaves under 10 MiB of the 100 MB budget */
+      test_pack_callbacks_insert( e, 100U+k, 104UL, 1 );
+      test_pack_callbacks_step( e );
+      FD_TEST( test_pack_callbacks_dispatch_count( e )==(ulong)(k+1U) );
+      e->busy[ 0 ] = ctx->execle_expect[ 0 ];
+      e->busy[ 1 ] = ctx->execle_expect[ 1 ];
+      test_pack_callbacks_step( e );
+    }
+    for( uint k=0U; k<defer_cnt; k++ ) test_pack_callbacks_insert( e, 200U+k, 104UL, 1 );
+    for( ulong s=0UL; s<defer_cnt*FD_PACK_BUNDLE_SKIP_CNT+2UL; s++ ) test_pack_callbacks_step( e );
+    test_pack_callbacks_alloc_sz = 0UL;
+    FD_TEST( ctx->bam_work_cnt==defer_cnt && test_pack_callbacks_dispatch_count( e )==9UL );
+    FD_TEST( !test_pack_tile_result_cnt( e->h ) );
+
+    test_pack_callbacks_insert( e, 300U, 104UL, 1 );
+    FD_TEST( ctx->bam_work_cnt==defer_cnt && !ctx->bam_tracking_rejected_cnt );
+    FD_TEST( ctx->bam_work_item_stage_cnt[ FD_METRICS_ENUM_PACK_BAM_WORK_STATE_V_PENDING_EVICTED_IDX ]==1UL );
+    FD_TEST( test_pack_tile_result_cnt( e->h )==1UL );
+    test_pack_tile_assert_last_result( e->h, 200U, 104UL, 1U, FD_BAM_SCHED_ERR_CONTAINER_FULL, 0U );
+    test_pack_callbacks_step( e );
+    fd_microblock_execle_trailer_t const * trailer;
+    FD_TEST( test_pack_callbacks_dispatch_count( e )==10UL );
+    FD_TEST( test_pack_callbacks_output( e, 9UL, &trailer )->bam.seq_id==300U && ctx->bam_work_cnt==defer_cnt-1UL );
+    test_pack_callbacks_delete( e );
+  }
+}
+
 int
 main( int     argc,
       char ** argv ) {
@@ -4452,6 +4526,7 @@ main( int     argc,
   test_pack_tile_bam_mode_edges_retire_pending_initializer();
   test_pack_tile_bam_missing_builder_cfg_accepted();
   test_pack_tile_bam_v1_signature_lifecycle();
+  test_pack_tile_bam_full_tracking_evicts_deferred();
 
   FD_LOG_NOTICE(( "pass" ));
   fd_halt();
