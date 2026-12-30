@@ -107,10 +107,11 @@ typedef struct fd_bundle_crank_tip_payment_config fd_bundle_crank_tip_payment_co
    The only other acceptable answer is the tip distribution program
    (since it's a PDA of the tip distribution acct, no other program can
    create it).  The create transaction always passes this validator's
-   payout config account, whose address _init() derives; the tip
-   distribution program requires it and takes the Merkle root upload
-   authority and the validator commission from it.  epoch is the epoch
-   number of the slot in which the
+   payout config account, whose address _init() derives.  Once
+   jito-programs#174 is deployed, the tip distribution program will
+   require it and take the Merkle root upload authority and the
+   validator commission from it; until then the program ignores it.
+   epoch is the epoch number of the slot in which the
    transaction will be submitted.  block_builder_commission is the block
    builder's commission (in percentage points, not basis points like the
    validator's tip commission!).  This commission also typically comes
