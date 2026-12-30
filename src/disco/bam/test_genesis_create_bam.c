@@ -121,7 +121,8 @@ test_bam_tip_preseed( void ) {
   FD_TEST( fd_bundle_crank_gen_init( gen, &tip_distr, &tip_payment, (fd_acct_addr_t const *)options->vote_pubkey.uc,
                                      &builder, "bal", 0UL ) );
   fd_acct_addr_t config_addr, tip_receiver, payout_config;
-  fd_bundle_crank_get_addresses( gen, 0UL, &config_addr, &tip_receiver, &payout_config );
+  fd_bundle_crank_get_addresses( gen, 0UL, &config_addr, &tip_receiver );
+  fd_memcpy( payout_config.b, gen->validator_payout_config, 32UL );
 
   /* Every account the crank writes exists, owned by its program */
   fd_genesis_account_t account[1];
